@@ -154,7 +154,8 @@ def compare_backups(before, after, *, before_at, after_at, decode_note,
             card = new['cards'].get(row['cid'], {})
             note = new['notes'].get(card.get('nid'))
             yield {**row, 'note_id': card.get('nid'),
-                   'source': decode_note(note['flds'])['source'] if note else None,
+                   'source': (decode_note(note['flds'])['source']
+                              if note and isinstance(note.get('flds'), str) else None),
                    'inside_selected_interval': start.timestamp()*1000 < key <= finish.timestamp()*1000}
 
     collect('added_review_entries', events())
@@ -182,6 +183,6 @@ def compare_backups(before, after, *, before_at, after_at, decode_note,
         'counts_after': {k: len(new[k]) for k in ('notes', 'cards', 'revlog')},
         'records': records,
         'history_continuity_warning': bool(totals['removed_review_entries'] or totals['changed_review_entries'])}
-    if len(json.dumps(result, ensure_ascii=False).encode()) > max_bytes:
+    if len((json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode()) > max_bytes:
         raise ValueError('comparison exceeds output byte limit; reduce --limit or omit --include-fields')
     return result

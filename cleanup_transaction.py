@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cleanup_manifest import tree_state, validate_manifest
-from directory_audit import sha256_file
+from directory_audit import _is_reparse, sha256_file
 
 
 SCHEMA_VERSION = 1
@@ -60,6 +60,7 @@ def _declared_targets(manifest_path: Path) -> list[dict]:
         for item in group.get("items", []) if isinstance(group, dict) else []:
             if (not isinstance(item, dict)
                     or not isinstance(item.get("path"), str)
+                    or isinstance(item.get("bytes"), bool)
                     or not isinstance(item.get("bytes"), int)
                     or item["bytes"] < 0):
                 return []
@@ -198,6 +199,8 @@ def _fresh_target(observed: dict, *, progress=None,
     """Re-observe one preflight target immediately before mutation."""
     path = Path(observed["path"])
     kind = observed["type"]
+    if _exists(path) and _is_reparse(path):
+        return False, {"exists": True, "reparse": True}
     if kind == "file":
         if not path.is_file():
             return False, {"exists": _exists(path)}

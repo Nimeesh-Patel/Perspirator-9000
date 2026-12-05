@@ -8,6 +8,7 @@ a decision about relevance. This tool neither runs a worker nor grants writes.
 import argparse
 from datetime import datetime, timezone
 import os
+import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import sys
 from urllib.parse import quote
@@ -29,7 +30,9 @@ def relative_name(value):
         raise ValueError("named note must be nonempty text")
     value = value.strip().replace("\\", "/")
     path = PurePosixPath(value)
-    if path.is_absolute() or PureWindowsPath(value).drive or ".." in path.parts:
+    if (path.is_absolute()
+            or re.match(r"^[A-Za-z]:(?:/|\Z)", value)
+            or ".." in path.parts):
         raise ValueError(f"named note must stay inside the vault: {value}")
     return path.as_posix()
 
@@ -179,7 +182,7 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
             entry.update(status="partial", provider_status=resolved["status"])
         named_channel.append(entry)
     ambiguous = sorted({item["note"] for entry in named_channel
-                        if entry["status"] == "ambiguous"
+                        if (entry.get("provider_status") or entry["status"]) == "ambiguous"
                         for item in entry["candidates"]})
 
     ranked, index_header, refresh = [], None, None
@@ -233,7 +236,7 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
         "Previews normalize newlines and omit frontmatter; give selected original paths to role_harness packet.",
         "Ranked excerpts and scores require the indexed revision to match the source read.",
     ]
-    if any(entry["status"] == "ambiguous" for entry in named_channel):
+    if any((entry.get("provider_status") or entry["status"]) == "ambiguous" for entry in named_channel):
         limits.append("Ambiguous names retain their candidate paths. A question facet can rank "
                       "those paths for reading; a write needs an exact path.")
     if texts and not refresh_index:

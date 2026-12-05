@@ -31,7 +31,7 @@ THEMATIC = re.compile(r"^\s*---\s*$")
 # does is a bug. (`Neighbour Retrieval.md`'s `## Exempt` currently names the
 # same four, but that is a configurable retrieval choice which happens to
 # coincide; it is loaded and validated from Markdown, not from here.)
-NON_NOTE_FOLDERS = (".obsidian", ".trash", ".perspirator", "Attachments")
+NON_NOTE_FOLDERS = (".obsidian", ".trash", ".perspirator", ".interest", "Attachments")
 
 # Basic Memory's corpus. Whether it is in scope is a real corpus choice: the
 # neighbour index includes it deliberately, while a tool that maps or writes
@@ -92,9 +92,37 @@ def extract_links(text):
     return list(seen)
 
 
+def _strip_yaml_comment(value):
+    """Strip an unquoted YAML '# ...' inline comment."""
+    value = value.strip()
+    if not value:
+        return value
+    if value[0] in "'\"":
+        quote = value[0]
+        escaped = False
+        for idx in range(1, len(value)):
+            ch = value[idx]
+            if escaped:
+                escaped = False
+            elif quote == '"' and ch == "\\":
+                escaped = True
+            elif quote == "'" and ch == "'" and value[idx + 1:idx + 2] == "'":
+                escaped = True
+            elif ch == quote:
+                tail = value[idx + 1:].lstrip()
+                if not tail or tail.startswith("#"):
+                    return value[:idx + 1]
+                break
+        return value
+    match = re.search(r"(?:^|\s)#", value)
+    if match:
+        return value[:match.start()].rstrip()
+    return value
+
+
 def _scalar(value):
     """A YAML plain or quoted scalar's text, without a YAML dependency."""
-    value = value.strip()
+    value = _strip_yaml_comment(value)
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
         if value[0] == "'":
             value = value[1:-1].replace("''", "'").strip()
@@ -176,12 +204,18 @@ def projection_fields(fm):
     """The frontmatter keys that decide a note's Anki projection.
 
     Mirrors Interest's scanner, which owns the rule: any ``collection:`` key
-    (even empty) withdraws the note from Anki; ``category:`` names one deck as
-    a string or a one-item list, and absence means Default. Returns
-    ``{"category", "category_error", "collection"}`` where ``collection`` is
-    None when the key is absent and a string (possibly empty) when present.
+    (even empty) or ``exclude_resurface: true`` withdraws the note from Anki;
+    ``category:`` names one deck as a string or a one-item list, and absence
+    means Default. Returns ``{"category", "category_error", "collection",
+    "exclude_resurface"}`` where ``collection`` is None when the key is absent
+    and a string (possibly empty) when present.
     """
-    fields = {"category": None, "category_error": None, "collection": None}
+    fields = {
+        "category": None,
+        "category_error": None,
+        "collection": None,
+        "exclude_resurface": False,
+    }
     seen = set()
     for key, inline, items, _ in frontmatter_entries(fm):
         if key and not key.startswith("#"):
@@ -191,7 +225,12 @@ def projection_fields(fm):
                 fields["category_error"] = (
                     f"frontmatter repeats the key {key}: Interest rejects the note")
             seen.add(key)
-        if key not in ("category", "collection"):
+        if key not in ("category", "collection", "exclude_resurface"):
+            continue
+        if key == "exclude_resurface":
+            raw = _strip_yaml_comment(inline)
+            if not items and raw in ("true", "True", "TRUE"):
+                fields["exclude_resurface"] = True
             continue
         names = list(dict.fromkeys(name for name in _values(inline, items) if name))
         if key == "collection":
@@ -228,7 +267,9 @@ def criticism_targets(fm):
     entries = [entry[1:] for entry in frontmatter_entries(fm) if entry[0] == CRITICISMS_KEY]
     if not entries:
         return [], None
-    inline, items, other = entries[-1]
+    if len(entries) > 1:
+        return [], "frontmatter repeats the key criticisms: Interest rejects the note"
+    inline, items, other = entries[0]
     if other:  # a nested mapping, which Interest also refuses
         return [], _CRITICISMS_SHAPE
     targets = []
@@ -248,14 +289,23 @@ def frontmatter_fields(text):
     fm = parse_note(text)["frontmatter"]
     if fm is None:
         return {}
-    return {key: inline.strip("'\"") for key, inline, _, _ in frontmatter_entries(fm)}
+    out = {}
+    for key, inline, items, _ in frontmatter_entries(fm):
+        cleaned_inline = _strip_yaml_comment(inline)
+        if items:
+            out[key] = ", ".join(_values(cleaned_inline, items))
+        elif cleaned_inline in _YAML_NULL:
+            out[key] = ""
+        else:
+            out[key] = _scalar(cleaned_inline)
+    return out
 
 
 def section(text, heading):
-    """Lines under a ``##`` heading, up to the next one."""
+    """Lines under a ``##`` heading, up to the next heading, ignoring code fences."""
     out, collecting = [], False
-    for line in text.replace("\r\n", "\n").split("\n"):
-        if line.startswith("## "):
+    for line in unfenced_lines(text.replace("\r\n", "\n").replace("\r", "\n")):
+        if line.startswith("## ") or line.startswith("# "):
             collecting = line.strip().lower() == heading.lower()
             continue
         if collecting:
@@ -537,19 +587,28 @@ def all_chunks(vault_root, corpus=None, side=None, excludes=DEFAULT_EXCLUDES,
     return out
 
 
+def _stem_key(target):
+    leaf = target.replace("\\", "/").split("/")[-1].strip()
+    if leaf.lower().endswith(".md"):
+        leaf = leaf[:-3]
+    return leaf.casefold()
+
+
 def vault_links(vault_root, excludes=DEFAULT_EXCLUDES):
-    """target -> referring paths, existing stems, and enumerated notes."""
+    """casefolded target stem -> referring paths, existing stems, and enumerated notes."""
     vault_root = Path(vault_root)
     refs, existing = {}, set()
     notes = list(iter_notes(vault_root, excludes))
     for path in notes:
-        existing.add(path.stem.lower())
+        existing.add(path.stem.casefold())
     for path in notes:
         text = read_note(path)
         if text is None:
             continue
         for target in extract_links(text):
-            refs.setdefault(target.split("/")[-1], set()).add(path)
+            key = _stem_key(target)
+            if key:
+                refs.setdefault(key, set()).add(path)
     return refs, existing, notes
 
 

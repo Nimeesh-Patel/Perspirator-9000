@@ -24,14 +24,16 @@ import json
 import re
 import sys
 from difflib import SequenceMatcher
-from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
-from contracts import provider_result, source_record, status_for
+from pathlib import Path
+from contracts import emit_json_utf8, provider_result, source_record, status_for
 
 CUE_RE = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d\d\d)\s*-->")
 INLINE_RE = re.compile(r"<(\d\d):(\d\d):(\d\d)\.(\d\d\d)>")
 TAG_RE = re.compile(r"</?c[^>]*>")
-VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/|/embed/|/shorts/)([A-Za-z0-9_-]{11})")
+VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/|/embed/|/shorts/|/live/)([A-Za-z0-9_-]{11})")
+BRACKET_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]")
 WORD_RE = re.compile(r"[a-z0-9']+")
 
 
@@ -40,10 +42,29 @@ def seconds(hours, minutes, secs, millis):
 
 
 def video_id(value):
-    """Accept a bare id or any YouTube URL form."""
-    if re.fullmatch(r"[A-Za-z0-9_-]{11}", value or ""):
-        return value
-    found = VIDEO_ID_RE.search(value or "")
+    """Accept a bare id, a YouTube URL, or a yt-dlp '[id]' filename."""
+    text = value or ""
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
+        return text
+    try:
+        parsed = urlparse(text)
+        if parsed.scheme in {"http", "https"}:
+            host = (parsed.hostname or "").lower()
+            parts = parsed.path.strip("/").split("/")
+            candidate = None
+            if host == "youtu.be" and parts:
+                candidate = parts[0]
+            elif host in {"youtube.com", "www.youtube.com", "m.youtube.com",
+                          "music.youtube.com", "www.youtube-nocookie.com"}:
+                if parsed.path == "/watch":
+                    candidate = parse_qs(parsed.query).get("v", [None])[0]
+                elif len(parts) >= 2 and parts[0] in {"shorts", "embed", "live"}:
+                    candidate = parts[1]
+            if candidate and re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate):
+                return candidate
+    except ValueError:
+        pass
+    found = VIDEO_ID_RE.search(text) or BRACKET_ID_RE.search(text)
     if not found:
         raise ValueError(f"no YouTube video id in: {value!r}")
     return found.group(1)
@@ -63,6 +84,7 @@ def timeline(vtt_text):
     """
     entries = []
     cue_start = None
+    has_inline = bool(INLINE_RE.search(vtt_text))
     for raw in vtt_text.splitlines():
         cue = CUE_RE.match(raw.strip())
         if cue:
@@ -70,17 +92,22 @@ def timeline(vtt_text):
             continue
         if cue_start is None or not raw.strip() or "-->" in raw:
             continue
-        if not INLINE_RE.search(raw):
-            continue
-        pieces = INLINE_RE.split(raw)
-        head = TAG_RE.sub("", pieces[0])
-        for word in normalise(head):
-            entries.append((cue_start, word))
-        for index in range(1, len(pieces), 5):
-            stamp = seconds(*pieces[index:index + 4])
-            body = TAG_RE.sub("", pieces[index + 4]) if index + 4 < len(pieces) else ""
-            for word in normalise(body):
-                entries.append((stamp, word))
+        if has_inline:
+            if not INLINE_RE.search(raw):
+                continue
+            pieces = INLINE_RE.split(raw)
+            head = TAG_RE.sub("", pieces[0])
+            for word in normalise(head):
+                entries.append((cue_start, word))
+            for index in range(1, len(pieces), 5):
+                stamp = seconds(*pieces[index:index + 4])
+                body = TAG_RE.sub("", pieces[index + 4]) if index + 4 < len(pieces) else ""
+                for word in normalise(body):
+                    entries.append((stamp, word))
+        else:
+            clean = re.sub(r"<[^>]+>", "", raw)
+            for word in normalise(clean):
+                entries.append((cue_start, word))
     return entries
 
 
@@ -118,7 +145,7 @@ def passages_from(text):
 def anchor(vtt_text, passages, url, probe_words=8, minimum=0.75):
     words = timeline(vtt_text)
     ident = video_id(url)
-    located, unplaced = [], []
+    located, unplaced, seen_ids = [], [], set()
     for index, passage in enumerate(passages, 1):
         probe = normalise(passage)[:probe_words]
         start, score = locate(words, probe, minimum)
@@ -126,8 +153,12 @@ def anchor(vtt_text, passages, url, probe_words=8, minimum=0.75):
             unplaced.append({"passage": passage[:120], "best_match": round(score, 2)})
             continue
         offset = int(words[start][0])
+        rec_id = f"{ident}-{offset}"
+        if rec_id in seen_ids:
+            rec_id = f"{ident}-{offset}-{index}"
+        seen_ids.add(rec_id)
         located.append(source_record(
-            f"{ident}-{offset}", passage,
+            rec_id, passage,
             f"https://youtu.be/{ident}?t={offset}", provider="video-captions",
             provenance={"provider": "video-captions", "video": ident},
             seconds=offset, exact=score == 1.0, order=index))
@@ -171,7 +202,7 @@ def main():
         print(f"  UNPLACED (best {item['best_match']}): {item['passage']}",
               file=sys.stderr)
     if not args.out:
-        print(json.dumps(report, ensure_ascii=False, indent=1))
+        emit_json_utf8(report, indent=1)
     return 0
 
 

@@ -68,7 +68,7 @@ def index_note(path: Path, vault_root: Path):
 
     category, up = parse_frontmatter(frontmatter or "")
     projection = projection_fields(frontmatter or "")
-    if projection["collection"] is not None:
+    if projection["collection"] is not None or projection["exclude_resurface"]:
         deck = None
     elif projection["category_error"]:
         deck = None
@@ -83,6 +83,7 @@ def index_note(path: Path, vault_root: Path):
         "problem": (problem_side or "").strip(),
         "category": category,
         "collection": projection["collection"],
+        "exclude_resurface": projection["exclude_resurface"],
         "deck": deck,
         "category_error": projection["category_error"],
         "up": up,
@@ -112,10 +113,13 @@ def root_problem_records(vault_root):
     by_path = {link_key(rec["path"]): rec for rec in records}
     for rec in records:
         rec["criticism_resolution"] = []
+        excluded = rec["collection"] is not None or rec["exclude_resurface"]
         for target in rec["criticisms"]:
             resolved = targets.get(link_key(target))
             rec["criticism_resolution"].append({"target": target, "path": resolved,
                 "status": "resolved" if resolved else "unresolved-or-ambiguous"})
+            if excluded:
+                continue
             objection = by_path.get(link_key(resolved)) if resolved else None
             if objection is not None and rec["path"] not in objection["criticises"]:
                 objection["criticises"].append(rec["path"])

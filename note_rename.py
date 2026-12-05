@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from adapters import add_vault_argument
 from note_chunks import DEFAULT_EXCLUDES
@@ -21,7 +21,7 @@ WIKILINK = re.compile(re.escape("[[") + r"([^]|#]+)(?:[#|][^]]*)?" + re.escape("
 def relative_note(value):
     raw = str(value).replace("\\", "/").strip()
     path = PurePosixPath(raw)
-    if not raw or path.is_absolute() or ".." in path.parts:
+    if not raw or path.is_absolute() or PureWindowsPath(raw).drive or ".." in path.parts:
         raise ValueError(f"not a vault-relative exact path: {value}")
     if path.suffix and path.suffix.casefold() != ".md":
         raise ValueError(f"not a Markdown note path: {value}")
@@ -65,7 +65,7 @@ def stale_links(vault, old, unique=None):
         text = path.read_text(encoding="utf-8-sig", errors="replace")
         count = 0
         for match in WIKILINK.finditer(text):
-            target = match.group(1).strip().replace("\\", "/").removesuffix(".md")
+            target = re.sub(r"\.md\Z", "", match.group(1).strip().replace("\\", "/"), flags=re.I)
             if target.casefold() == exact or (unique and "/" not in target
                                                and target.casefold() == stem):
                 count += 1
@@ -159,7 +159,11 @@ def apply_plan(plan):
     except RuntimeError as exc:
         after = None
         failures.append(str(exc))
-    if after != plan["backlinks"]:
+    expected_backlinks = {
+        (new.as_posix() if k == old.as_posix() else k): v
+        for k, v in plan["backlinks"].items()
+    }
+    if after != expected_backlinks:
         failures.append("backlink identity changed")
     return public(plan, "partial" if failures else "applied",
                   failures=failures, backlinks_after=after,

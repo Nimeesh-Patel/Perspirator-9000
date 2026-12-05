@@ -22,7 +22,7 @@ def sha256_file(path):
 def file_state(path):
     path = Path(path)
     if not path.exists():
-        return {"exists": False, "sha256": None, "bytes": None}
+        return {"exists": False, "sha256": None, "size": None}
     if not path.is_file():
         raise ValueError(f"transaction target is not a file: {path}")
     payload = path.read_bytes()

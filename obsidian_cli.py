@@ -7,6 +7,7 @@ of silently confusing a closed app or stale CLI index with an empty result.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,19 +38,22 @@ def exact_path(value):
     return path.as_posix()
 
 
-def parsed(stdout):
-    """Parse JSON when offered; otherwise return bounded non-empty lines."""
+def parsed(stdout, *, as_json=False):
+    """Parse structured JSON when offered; otherwise return bounded non-empty lines."""
     value = (stdout or "").strip()
     if not value:
         return []
     try:
-        return json.loads(value)
+        loaded = json.loads(value)
+        if as_json or isinstance(loaded, (list, dict)):
+            return loaded
     except json.JSONDecodeError:
-        lines = [line.strip() for line in value.splitlines() if line.strip()]
-        if (len(lines) == 1 and lines[0].lower().startswith("no ")
-                and lines[0].lower().endswith(" found.")):
-            return []
-        return lines
+        pass
+    lines = [line.strip() for line in value.splitlines() if line.strip()]
+    if (len(lines) == 1
+            and re.fullmatch(r"no [a-z ]+ found\.", lines[0].lower())):
+        return []
+    return lines
 
 
 def cli_error(stdout):
@@ -89,17 +93,18 @@ class ObsidianCLI:
                     "data": [], "error": f"{type(exc).__name__}: {exc}"}
         stdout = completed.stdout or ""
         stderr = (completed.stderr or "").strip()
-        diagnostic = cli_error(stdout)
+        as_json = "format=json" in argv or "--json" in argv
+        diagnostic = cli_error(stdout) or (cli_error(stderr) if stderr else None)
         if diagnostic:
             status, error = diagnostic
             return {"ok": False, "status": status, "argv": argv,
                     "data": [], "error": error}
         if completed.returncode != 0:
             return {"ok": False, "status": "error", "argv": argv,
-                    "data": parsed(stdout), "error": stderr or
+                    "data": parsed(stdout, as_json=as_json), "error": stderr or
                     f"exit {completed.returncode}"}
         return {"ok": True, "status": "ok", "argv": argv,
-                "data": parsed(stdout), "error": None}
+                "data": parsed(stdout, as_json=as_json), "error": None}
 
     def probe(self):
         """Ask the running application which vault it has open.
@@ -115,6 +120,7 @@ class ObsidianCLI:
         result = self._run([self.executable, f"vault={self.vault_name}",
                             "vault", "info=path"])
         if not result["ok"]:
+            self._probe = result
             return result
         data = result["data"]
         opened = Path(data[0]) if isinstance(data, list) and len(data) == 1 else None
@@ -125,8 +131,7 @@ class ObsidianCLI:
         elif opened.resolve() != self.vault:
             result.update(ok=False, status="wrong-vault",
                           error=f"CLI answers about {opened}, expected {self.vault}")
-        else:
-            self._probe = result
+        self._probe = result
         return result
 
     def path_command(self, name, path, **options):

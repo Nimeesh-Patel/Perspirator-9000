@@ -34,7 +34,7 @@ from pathlib import Path
 import re
 import sys
 import urllib.error
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, quote_plus, urlsplit
 import urllib.request
 
 from adapters import add_vault_argument
@@ -208,7 +208,11 @@ def bind_source(card, vault, max_bytes):
         path = exact_path(relative, vault, inside=vault)
         expected = ("obsidian://open?vault=" + quote(vault.name, safe="-_.!~*'()")
                     + "&file=" + quote(path.relative_to(vault).as_posix()[:-3], safe="-_.!~*'()"))
-        if uri != expected:
+        legacy = ("obsidian://open?vault=" + quote_plus(vault.name, safe="-_.!~*'()")
+                  + "&file=" + quote_plus(path.relative_to(vault).as_posix()[:-3], safe="-_.!~*'()/"))
+        legacy_strict = ("obsidian://open?vault=" + quote_plus(vault.name)
+                         + "&file=" + quote_plus(path.relative_to(vault).as_posix()[:-3]))
+        if uri not in {expected, legacy, legacy_strict}:
             raise ValueError("source href differs from the current exact renderer identity")
         source = file_snapshot("source-note", path, max_bytes=max_bytes)
         fields = frontmatter_fields(source["text"].removeprefix("\ufeff"))

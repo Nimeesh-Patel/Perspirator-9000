@@ -179,7 +179,7 @@ def validate_manifest(manifest_path: Path, *, progress=None,
                 problems.append(f"{item_label} must be an object")
                 continue
             expected_bytes = item.get("bytes")
-            if not isinstance(expected_bytes, int) or expected_bytes < 0:
+            if isinstance(expected_bytes, bool) or not isinstance(expected_bytes, int) or expected_bytes < 0:
                 problems.append(f"{item_label}: bytes must be a non-negative integer")
                 continue
             expected_total += expected_bytes

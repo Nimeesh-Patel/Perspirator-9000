@@ -110,6 +110,14 @@ def archive_member(base, href):
     return member
 
 
+def _read_member_bounded(archive, name, remaining):
+    with archive.open(name) as stream:
+        payload = stream.read(remaining + 1)
+    if len(payload) > remaining:
+        raise DocumentError("archive exceeds expanded-byte bound", "unavailable")
+    return payload
+
+
 def checked_zip(data):
     archive = zipfile.ZipFile(io.BytesIO(data))
     infos = archive.infolist()
@@ -120,6 +128,12 @@ def checked_zip(data):
     if len(names) != len(set(names)):
         archive.close()
         raise DocumentError("duplicate archive members make source identity ambiguous")
+    budget = [MAX_EXPANDED_BYTES]
+    def safe_read(name):
+        payload = _read_member_bounded(archive, name, budget[0])
+        budget[0] -= len(payload)
+        return payload
+    archive.read = safe_read
     return archive
 
 
@@ -348,7 +362,9 @@ def select_text(parsed, operation, *, query_text=None, section=None, offset=0,
             raise DocumentError("offset exceeds extracted section length", "unavailable")
         stop = min(total, offset + chars)
         if stop > offset:
-            records.append(dict(item, text=item["text"][offset:stop], start=offset, end=stop))
+            slice_text = item["text"][offset:stop]
+            if slice_text.strip():
+                records.append(dict(item, text=slice_text, start=offset, end=stop))
         if stop < total:
             next_offset = stop
     elif operation == "passages":

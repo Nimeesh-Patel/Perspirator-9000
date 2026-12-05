@@ -23,6 +23,7 @@ def check(label, ok, detail=""):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from note_chunks import frontmatter_fields, read_note  # noqa: E402,F401
 from policy_index import active_policy_surface  # noqa: E402
+from role_harness import list_roles  # noqa: E402
 from contract_copy import validate_contract_copies  # noqa: E402
 from installation import manifest_problems  # noqa: E402
 
@@ -52,8 +53,8 @@ def validate_vault(vault):
     check_active_note("bootstrap note", base / "Bootstrap.md")
     check_active_note("policy loader note",
                       vault / "memory" / "policies" / "Policy Loader.md")
-    check_active_note("bot grants configuration",
-                      vault / "memory" / "policies" / "Bot grants.md")
+    check_active_note("tool routes note", base / "Tool Routes.md")
+    check_active_note("role delegation note", base / "Role Delegation.md")
     check_active_note("candidate selection note", base / "Candidate Selection.md")
     check_active_note("neighbour retrieval note", base / "Neighbour Retrieval.md")
     check_active_note("error correction role note", base / "Error Correction role.md")
@@ -63,6 +64,12 @@ def validate_vault(vault):
               f"{len(policies)} policies")
     except ValueError as exc:
         check("active policy surface is well formed", False, str(exc))
+    try:
+        roles = list_roles(vault)
+        check("active role surface is well formed", True,
+              f"{len(roles)} roles")
+    except ValueError as exc:
+        check("active role surface is well formed", False, str(exc))
 
 
 NOT_SHIPPED = {"install.py"}
@@ -118,6 +125,7 @@ def arguments():
 
 
 def main():
+    RESULTS.clear()
     args = arguments()
     vault = absolute(args.vault)
     here = Path(__file__).resolve().parent

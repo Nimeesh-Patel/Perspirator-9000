@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from adapters import add_vault_argument  # noqa: E402
-from note_chunks import (FORMATION, bullets, chunks_for_note, extract_links,  # noqa: E402
+from note_chunks import (FORMATION, _stem_key, bullets, chunks_for_note, extract_links,  # noqa: E402
                          frontmatter_fields, iter_notes, read_note, section,
                          vault_links)
 from obsidian_cli import ObsidianCLI  # noqa: E402
@@ -532,9 +532,9 @@ def top_note_pairs(indices, meta, vectors, limit):
 
 
 def note_link_stems(vault, note):
-    '''Return link targets from the complete note, not only one retrieval unit.'''
+    '''Return casefolded link stems from the complete note, not only one retrieval unit.'''
     text = read_note(Path(vault) / note) or ''
-    return {target.split('/')[-1] for target in extract_links(text)}
+    return {_stem_key(target) for target in extract_links(text) if _stem_key(target)}
 
 
 def filesystem_context(vault, note, refs, limit):
@@ -545,7 +545,7 @@ def filesystem_context(vault, note, refs, limit):
                 "error": f"cannot read exact note: {path}",
                 "links": [], "backlinks": [],
                 "coverage": {"scope": "unobserved", "limit": limit}}
-    stem = path.stem
+    stem = path.stem.casefold()
     backlinks = sorted(p.relative_to(vault).as_posix()
                        for p in refs.get(stem, set()))
     links = extract_links(text)
@@ -642,6 +642,14 @@ def cmd_index(args):
     return 0
 
 
+def _in_folder(note, folder):
+    prefix = folder.replace("\\", "/").strip("/")
+    if not prefix:
+        return True
+    norm = note.replace("\\", "/")
+    return norm == prefix or norm.startswith(prefix + "/")
+
+
 def match_query(vault, config, meta, vectors, query, query_vector,
                 args, get_refs, cli=None):
     """Rank and expand one validated query using shared loaded resources."""
@@ -655,7 +663,7 @@ def match_query(vault, config, meta, vectors, query, query_vector,
             continue
         if args.unit not in (None, "all") and unit["unit"] != args.unit:
             continue
-        if args.folder and not unit["note"].startswith(args.folder):
+        if args.folder and not _in_folder(unit["note"], args.folder):
             continue
         if source_note and unit["note"] == source_note:
             continue
@@ -667,14 +675,15 @@ def match_query(vault, config, meta, vectors, query, query_vector,
     kept, matched_by = merge_rankers(eligible, meta, scores, lexical,
                                      args.k, getattr(args, "rank", "both"))
 
-    src_stem = Path(source_note).stem if source_note else None
+    src_stem = Path(source_note).stem.casefold() if source_note else None
     refs = get_refs() if src_stem else {}
     src_referrers = {p.stem for p in refs.get(src_stem, set())} if src_stem else set()
     src_links = note_link_stems(vault, source_note) if source_note else set()
     results = []
     for rank, index in enumerate(kept, 1):
         unit = meta[index]
-        dest_referrers = {p.stem for p in refs.get(unit["stem"], set())}
+        unit_stem = unit["stem"].casefold()
+        dest_referrers = {p.stem for p in refs.get(unit_stem, set())}
         results.append({
             "rank": rank, "score": round(float(scores[index]), 2),
             "lexical_score": round(float(lexical[index]), 2),
@@ -683,7 +692,7 @@ def match_query(vault, config, meta, vectors, query, query_vector,
             "side": unit["side"], "unit": unit["unit"],
             "strategy": unit["strategy"], "corpus": unit["corpus"],
             "already_links": bool(src_stem) and (
-                unit["stem"] in src_links
+                unit_stem in src_links
                 or src_stem in note_link_stems(vault, unit["note"])),
             "shares_referrers": sorted(src_referrers & dest_referrers)[:5],
             "snippet": snippet(unit["text"]),
@@ -698,13 +707,14 @@ def match_query(vault, config, meta, vectors, query, query_vector,
 
 def rank_candidates(paths, meta, scores):
     """Reuse the same best-unit ranking on the named shortlist."""
-    wanted = set(paths)
-    eligible = [i for i, unit in enumerate(meta) if unit["note"] in wanted]
-    best = collapse_by_note(eligible, meta, scores, len(wanted))
-    ranked = [{"note": meta[i]["note"],
+    by_folded = {path.casefold(): path for path in paths}
+    eligible = [i for i, unit in enumerate(meta) if unit["note"].casefold() in by_folded]
+    best = collapse_by_note(eligible, meta, scores, len(by_folded))
+    ranked = [{"note": by_folded[meta[i]["note"].casefold()],
                "score": round(float(scores[i]), 2), "rank": rank}
               for rank, i in enumerate(best, 1)]
-    missing = wanted - {hit["note"] for hit in ranked}
+    seen = {hit["note"].casefold() for hit in ranked}
+    missing = [path for path in paths if path.casefold() not in seen]
     return ranked + [{"note": path, "status": "not-indexed"} for path in sorted(missing)]
 
 
@@ -863,8 +873,13 @@ def match_batch(vault, queries, *, index=None, refresh_index=True,
     loaded = load_index(vault, index=index, refresh_index=refresh_index)
     vault, config = loaded["vault"], loaded["config"]
     header, meta, vectors = loaded["header"], loaded["meta"], loaded["vectors"]
-    embedder = Embedder(config["model"], config["formation"]["max-tokens"])
-    query_vectors = embedder([query["text"] for query in queries])
+    if rank == "lexical" and not any(query.get("candidates") for query in queries):
+        import numpy as np
+        dim = vectors.shape[1] if vectors.ndim == 2 else 384
+        query_vectors = np.zeros((len(queries), dim), dtype="float32")
+    else:
+        embedder = Embedder(config["model"], config["formation"]["max-tokens"])
+        query_vectors = embedder([query["text"] for query in queries])
     @cache
     def get_refs():
         return vault_links(vault, excludes=config["exempt"] or None)[0]
@@ -998,7 +1013,7 @@ def cmd_drift(args):
           "reworded but unmoved idea, lower is a larger departure. No threshold\n"
           "is applied — what counts as a changed idea is yours to judge.\n")
     for event in ranked:
-        stem = Path(event["note"]).stem
+        stem = Path(event["note"]).stem.casefold()
         dependents = sorted(p.relative_to(vault).as_posix()
                             for p in refs.get(stem, set()))
         print(f"[{event['similarity']:.2f}] {event['note']}  ({event['unit']}, "
@@ -1032,7 +1047,7 @@ def cmd_pairs(args):
             continue
         if args.unit != 'all' and unit['unit'] != args.unit:
             continue
-        if args.folder and not unit['note'].startswith(args.folder):
+        if args.folder and not _in_folder(unit['note'], args.folder):
             continue
         eligible.append(index)
     if args.k < 1:
@@ -1048,8 +1063,9 @@ def cmd_pairs(args):
     ranked = top_note_pairs(eligible, meta, vectors, args.k)
     for rank, (score, left_index, right_index) in enumerate(ranked, 1):
         left, right = meta[left_index], meta[right_index]
-        left_refs = {path.stem for path in refs.get(left['stem'], set())}
-        right_refs = {path.stem for path in refs.get(right['stem'], set())}
+        left_stem, right_stem = left['stem'].casefold(), right['stem'].casefold()
+        left_refs = {path.stem for path in refs.get(left_stem, set())}
+        right_refs = {path.stem for path in refs.get(right_stem, set())}
         left_links = note_link_stems(vault, left['note'])
         right_links = note_link_stems(vault, right['note'])
         results.append({
@@ -1067,11 +1083,11 @@ def cmd_pairs(args):
                 'strategy': right['strategy'],
                 'snippet': snippet(right['text']),
             },
-            'already_links': (right['stem'] in left_links
-                              or left['stem'] in right_links),
+            'already_links': (right_stem in left_links
+                              or left_stem in right_links),
             'shares_referrers': sorted(left_refs & right_refs)[:5],
-            'left_backlinks': len(refs.get(left['stem'], set())),
-            'right_backlinks': len(refs.get(right['stem'], set())),
+            'left_backlinks': len(refs.get(left_stem, set())),
+            'right_backlinks': len(refs.get(right_stem, set())),
         })
 
     payload = {

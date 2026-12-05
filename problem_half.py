@@ -7,6 +7,7 @@ first line containing only ``***``. Consumers reuse one full structural record.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -31,11 +32,16 @@ def parse_note(text: str):
     normalized = normalize(text)
     frontmatter = None
     body_start = 0
-    if normalized.startswith("---\n"):
-        end = normalized.find("\n---\n", 4)
-        if end != -1:
-            frontmatter = normalized[4:end]
-            body_start = end + 5
+    if normalized == "---" or normalized.startswith("---\n") or re.match(r"^---[ \t]+\n", normalized):
+        first_nl = normalized.find("\n")
+        if first_nl != -1:
+            match = re.search(r"(?:^|\n)---[ \t]*(?=\n|\Z)", normalized[first_nl + 1:])
+            if match:
+                fm_start = first_nl + 1
+                fm_end = fm_start + match.start()
+                frontmatter = normalized[fm_start:fm_end]
+                after_close = fm_start + match.end()
+                body_start = after_close + 1 if after_close < len(normalized) and normalized[after_close] == "\n" else after_close
 
     body = normalized[body_start:]
     separator = None

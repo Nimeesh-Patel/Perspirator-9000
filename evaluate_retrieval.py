@@ -29,27 +29,32 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from adapters import add_vault_argument  # noqa: E402
-from note_chunks import extract_links, iter_notes, read_note  # noqa: E402
+from note_chunks import MEMORY_FOLDER, _stem_key, extract_links, iter_notes, read_note  # noqa: E402
 from neighbour import (Embedder, lexical_scores, load_index,  # noqa: E402
                        merge_rankers)
 from problem_half import parse_note  # noqa: E402
 
 
 def authored_relations(vault, exempt):
-    """note stem -> stems it links to, for notes that state a problem."""
+    """note stem -> stems it links to, for vault Problem Notes (including title-only)."""
     stems = {}
     for path in iter_notes(vault, exempt):
+        rel = path.relative_to(vault).as_posix()
+        if rel == MEMORY_FOLDER or rel.startswith(MEMORY_FOLDER + "/"):
+            continue
         text = read_note(path)
         if text is None:
             continue
         parsed = parse_note(text)
-        if not parsed["has_separator"] or not parsed["problem"]:
+        if not parsed["has_separator"]:
             continue
-        stems[path.stem.lower()] = {
-            "path": path.relative_to(vault).as_posix(),
-            "query": " ".join((path.stem + " " + parsed["problem"]).split()),
-            "links": {t.split("/")[-1].split("#")[0].strip().lower()
-                      for t in extract_links(text)},
+        problem = parsed["problem"] or ""
+        query = " ".join((path.stem + " " + problem).split()) if problem else path.stem
+        stems[path.stem.casefold()] = {
+            "path": rel,
+            "query": query,
+            "links": {_stem_key(t.split("#")[0]) for t in extract_links(text)
+                      if _stem_key(t.split("#")[0])},
         }
     known = set(stems)
     for stem, record in stems.items():
@@ -75,10 +80,10 @@ def evaluate(vault, k, sample, seed):
     unlinked = {mode: 0 for mode in modes}
     total_links = 0
 
-    stem_of = [Path(unit["note"]).stem.lower() for unit in meta]
-    for position, key in enumerate(keys):
+    stem_of = [Path(unit["note"]).stem.casefold() for unit in meta]
+    query_vectors = embedder([records[key]["query"] for key in keys]) if keys else []
+    for position, (key, query_vector) in enumerate(zip(keys, query_vectors)):
         record = records[key]
-        query_vector = embedder([record["query"]])[0]
         cosine = vectors @ query_vector
         eligible = [i for i, unit in enumerate(meta)
                     if unit["corpus"] == "vault" and stem_of[i] != key]

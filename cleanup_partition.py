@@ -48,7 +48,7 @@ def derive_manifest(parent_path: Path, group_names: list[str],
         raise ValueError("unknown parent groups: " + ", ".join(missing))
     selected = [copy.deepcopy(by_name[name]) for name in group_names]
     for group in selected:
-        if (not isinstance(group.get("bytes"), int) or group["bytes"] < 0 or
+        if (isinstance(group.get("bytes"), bool) or not isinstance(group.get("bytes"), int) or group["bytes"] < 0 or
                 not isinstance(group.get("items"), list) or not group["items"]):
             raise ValueError(f"selected parent group is malformed: {group['name']}")
     total = sum(group["bytes"] for group in selected)

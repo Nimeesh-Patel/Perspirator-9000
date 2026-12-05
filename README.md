@@ -27,7 +27,7 @@ runtime, policies, and working explanations.
 | Working problem records, handoffs and delivery | `<vault>/memory/policies/Error Correction.md` |
 | Editable semantic and write policies | `<vault>/memory/policies/*.md` |
 | Executable mechanisms and enforced invariants | this repository |
-| Evidence retention and exact bot records | `<vault>/memory/policies/Note Deletion.md` and `Bot grants.md` |
+| Evidence retention | `<vault>/memory/policies/Note Deletion.md` |
 
 Each installed adapter points to this shared checkout and the configured
 vault. Run `doctor.py` from the checkout to validate both pointers and the
