@@ -1,27 +1,21 @@
 #!/usr/bin/env python3
-"""Expose the live memory/Thales/ working-memory surface without a maintained index.
-
-`memory/Thales/` is Perspirator's flat working memory. This script scans the
-directory on demand so every run can see all active Thales accounts in a couple
-of thousand tokens (and read only the relevant ones in full) without keeping a
-separate index note in sync.
-"""
+"""List live Thales paths, or inspect note structure on demand."""
 
 import argparse
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 import re
 import sys
 
 from adapters import add_vault_argument
 from contracts import emit_json_utf8
-from note_chunks import extract_links, frontmatter_fields, read_note, section
+from note_chunks import frontmatter_fields, read_note, section
 from problem_half import parse_note
 
 THALES_DIR = ("memory", "Thales")
 DEFAULT_MAX_CHARS = 220
 BLOAT_BYTES = 12000
+CATALOG_PATH_BYTES = 4096
 
 
 def _first_paragraph(text):
@@ -59,79 +53,67 @@ def _format_kb(num_bytes):
     return f"{num_bytes / 1024:.1f} KB"
 
 
-def thales_surface(vault, *, max_chars=DEFAULT_MAX_CHARS):
-    """Scan memory/Thales/*.md live and return structured note records."""
+def thales_paths(vault):
+    """Return the vault root and note paths in its flat Thales directory."""
     vault = Path(vault).expanduser().resolve(strict=False)
     directory = vault.joinpath(*THALES_DIR)
-    if not directory.is_dir():
-        raise ValueError(f"Thales directory does not exist: {directory}")
+    paths = sorted(
+        (path for path in directory.iterdir()
+         if path.suffix.casefold() == ".md" and not path.is_dir()),
+        key=lambda path: (path.name.casefold(), path.name),
+    )
+    return vault, paths
 
-    paths = sorted(directory.glob("*.md"), key=lambda item: item.name.casefold())
-    by_stem = {path.stem.casefold(): path.stem for path in paths}
 
+def path_catalog(vault, paths, *, max_bytes=CATALOG_PATH_BYTES):
+    """Bound the path list without opening any of its notes."""
+    entries = []
+    used_bytes = 0
+    for path in paths:
+        entry = path.relative_to(vault).as_posix() + "\n"
+        used_bytes += len(entry.encode("utf-8"))
+        if used_bytes > max_bytes:
+            break
+        entries.append(entry)
+    lines = [f"Thales note paths ({len(entries)} of {len(paths)} shown):\n", *entries]
+    if len(entries) < len(paths):
+        lines.append("List shortened; use scoped Obsidian search for more paths.\n")
+    return "".join(lines)
+
+
+def thales_surface(vault, *, max_chars=DEFAULT_MAX_CHARS):
+    """Read note details, returning readable records and per-path errors."""
+    vault, paths = thales_paths(vault)
     records = []
     errors = []
     for path in paths:
+        relative = path.relative_to(vault).as_posix()
         try:
             text = read_note(path)
-        except ValueError as exc:
-            errors.append(str(exc))
+            if text is None:
+                errors.append({"path": relative, "error": "note is unreadable"})
+                continue
+            stat = path.stat()
+        except (OSError, ValueError) as exc:
+            errors.append({"path": relative, "error": str(exc)})
             continue
-        if text is None:
-            errors.append(f"unreadable: {path.name}")
-            continue
+
         fields = frontmatter_fields(text)
-        title = fields.get("title", "").strip() or path.stem
         problem = section(text, "## Problem").strip()
-        has_problem = bool(problem)
-        lead_raw = problem if has_problem else _first_paragraph(text)
-        lead = _compress(lead_raw, max_chars)
-
-        stat = path.stat()
-        updated = datetime.fromtimestamp(
-            stat.st_mtime, tz=timezone.utc
-        ).strftime("%Y-%m-%d")
-
-        links = []
-        seen = set()
-        self_key = path.stem.casefold()
-        for target in extract_links(text):
-            stem = target.split("#", 1)[0].replace("\\", "/").rsplit("/", 1)[-1]
-            if stem.lower().endswith(".md"):
-                stem = stem[:-3]
-            key = stem.strip().casefold()
-            if key in by_stem and key != self_key and key not in seen:
-                seen.add(key)
-                links.append(by_stem[key])
-
         records.append({
-            "title": title,
+            "title": fields.get("title", "").strip() or path.stem,
             "stem": path.stem,
-            "path": path.relative_to(vault).as_posix(),
+            "path": relative,
             "bytes": stat.st_size,
-            "updated": updated,
-            "has_problem": has_problem,
-            "summary": lead,
-            "thales_links": sorted(links, key=str.casefold),
+            "updated": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).date().isoformat(),
+            "has_problem": bool(problem),
+            "summary": _compress(problem or _first_paragraph(text), max_chars),
         })
-
-    if errors:
-        raise ValueError("; ".join(errors))
-
-    inlinks = {rec["stem"].casefold(): 0 for rec in records}
-    for rec in records:
-        for target in rec["thales_links"]:
-            key = target.casefold()
-            if key in inlinks:
-                inlinks[key] += 1
-    for rec in records:
-        rec["inlinks"] = inlinks[rec["stem"].casefold()]
-
-    return records
+    return records, errors
 
 
 def audit_summary(records, *, bloat_bytes=BLOAT_BYTES):
-    """Compute structural hygiene diagnostics for end-of-task CRUD passes."""
+    """Report structural diagnostics for the notes that could be read."""
     total_bytes = sum(rec["bytes"] for rec in records)
     return {
         "count": len(records),
@@ -139,14 +121,11 @@ def audit_summary(records, *, bloat_bytes=BLOAT_BYTES):
         "estimated_tokens": round(total_bytes / 4),
         "large_notes": [
             {"path": rec["path"], "bytes": rec["bytes"]}
-            for rec in sorted(records, key=lambda r: -r["bytes"])
+            for rec in sorted(records, key=lambda rec: -rec["bytes"])
             if rec["bytes"] >= bloat_bytes
         ],
         "missing_problem_heading": [
             rec["path"] for rec in records if not rec["has_problem"]
-        ],
-        "zero_thales_inlinks": [
-            rec["path"] for rec in records if rec["inlinks"] == 0
         ],
     }
 
@@ -156,65 +135,64 @@ def arguments(argv=None):
     add_vault_argument(parser)
     parser.add_argument(
         "--max-chars", type=int, default=DEFAULT_MAX_CHARS,
-        help=f"maximum characters per summary (default: {DEFAULT_MAX_CHARS})",
+        help=f"maximum characters per audit or JSON summary (default: {DEFAULT_MAX_CHARS})",
     )
     parser.add_argument(
         "--audit", action="store_true",
-        help="append size/hygiene diagnostics for end-of-task CRUD reconciliation",
+        help="inspect note size, problem leads, and read failures",
     )
     parser.add_argument(
         "--bloat-bytes", type=int, default=BLOAT_BYTES,
-        help=f"byte threshold for --audit large-note flags (default: {BLOAT_BYTES})",
+        help=f"byte threshold for the large-note diagnostic (default: {BLOAT_BYTES})",
     )
-    parser.add_argument("--json", action="store_true", help="emit UTF-8 JSON")
+    parser.add_argument("--json", action="store_true", help="emit a detailed UTF-8 JSON audit")
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     args = arguments(argv)
     try:
-        records = thales_surface(args.vault, max_chars=args.max_chars)
-    except ValueError as exc:
+        if not args.audit and not args.json:
+            vault, paths = thales_paths(args.vault)
+            sys.stdout.buffer.write(path_catalog(vault, paths).encode("utf-8"))
+            return 0
+        records, errors = thales_surface(args.vault, max_chars=args.max_chars)
+    except (OSError, ValueError) as exc:
         raise SystemExit(f"STOP: {exc}") from None
 
+    status = "partial" if errors else "complete"
     summary = audit_summary(records, bloat_bytes=args.bloat_bytes)
     if args.json:
-        emit_json_utf8({"summary": summary, "notes": records})
+        emit_json_utf8({
+            "status": status, "summary": summary, "notes": records, "errors": errors,
+        })
         return 0
 
     lines = [
-        f"Thales working memory: {summary['count']} notes, "
-        f"{_format_kb(summary['total_bytes'])} (~{summary['estimated_tokens']:,} tokens full)",
+        f"Thales working memory ({status}): {len(records)} of "
+        f"{len(records) + len(errors)} notes readable, {_format_kb(summary['total_bytes'])}",
         "",
     ]
     for rec in records:
-        tag = "" if rec["has_problem"] else " [no ## Problem]"
         lines.append(
-            f"- **{rec['title']}** ({_format_kb(rec['bytes'])}, {rec['updated']}{tag}) — "
+            f"- **{rec['title']}** ({_format_kb(rec['bytes'])}, {rec['updated']}) — "
             f"{rec['summary']}"
         )
 
-    if args.audit:
-        lines.append("")
-        lines.append("## CRUD Audit")
-        if summary["large_notes"]:
-            large = ", ".join(
-                f"{Path(item['path']).stem} ({_format_kb(item['bytes'])})"
-                for item in summary["large_notes"]
-            )
-            lines.append(f"- Large (>= {_format_kb(args.bloat_bytes)}): {large}")
-        else:
-            lines.append(f"- Large (>= {_format_kb(args.bloat_bytes)}): none")
-        lines.append(
-            f"- Missing ## Problem: {len(summary['missing_problem_heading'])}"
-        )
-        if summary["zero_thales_inlinks"]:
-            orphans = ", ".join(
-                Path(p).stem for p in summary["zero_thales_inlinks"]
-            )
-            lines.append(f"- Zero inlinks from memory/Thales/: {orphans}")
-        else:
-            lines.append("- Zero inlinks from memory/Thales/: none")
+    large = ", ".join(
+        f"{Path(item['path']).stem} ({_format_kb(item['bytes'])})"
+        for item in summary["large_notes"]
+    ) or "none"
+    lines.extend([
+        "",
+        "## Structural audit",
+        f"- Large (>= {_format_kb(args.bloat_bytes)}): {large}",
+        f"- Without a ## Problem lead: {len(summary['missing_problem_heading'])}",
+        "- Check incoming links in Obsidian before merging or deleting a note.",
+    ])
+    if errors:
+        lines.append("- Unreadable entries:")
+        lines.extend(f"  - {error['path']}: {error['error']}" for error in errors)
 
     sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("utf-8"))
     return 0

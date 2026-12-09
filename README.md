@@ -44,9 +44,10 @@ detailed interface.
 `Vault Evolution.md` owns the open-system boundary between the vault and
 bounded native providers.
 
-`thales_index.py` scans `memory/Thales/*.md` live into a compact startup
-catalog (and `--audit` hygiene summary) without maintaining a separate index
-file. `role_harness.py` discovers roles and prepares exact, bounded handoffs;
+`thales_index.py` lists live Thales note paths within a fixed output budget.
+Its optional `--audit` and `--json` modes expose note details and partial
+reads. Resolve incoming links through Obsidian for structural edits.
+`role_harness.py` discovers roles and prepares exact, bounded handoffs;
 `context_query.py nominate` distinguishes a name or alias (`--name`) from
 an exact Markdown path (`--path`). Use Obsidian directly for native search
 and pass selected paths to Perspirator for source checks. Optional question

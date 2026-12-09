@@ -72,11 +72,15 @@ def validate_vault(vault):
     except ValueError as exc:
         check("active role surface is well formed", False, str(exc))
     try:
-        thales_notes = thales_surface(vault)
+        thales_notes, errors = thales_surface(vault)
         total_kb = sum(rec["bytes"] for rec in thales_notes) / 1024
-        check("Thales working-memory surface is readable", True,
-              f"{len(thales_notes)} notes ({total_kb:.1f} KB)")
-    except ValueError as exc:
+        detail = f"{len(thales_notes)} readable notes ({total_kb:.1f} KB)"
+        if errors:
+            detail += "; " + "; ".join(
+                f"{error['path']}: {error['error']}" for error in errors
+            )
+        check("Thales working-memory surface is readable", not errors, detail)
+    except (OSError, ValueError) as exc:
         check("Thales working-memory surface is readable", False, str(exc))
 
 
