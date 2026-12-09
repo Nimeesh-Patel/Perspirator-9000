@@ -23,6 +23,7 @@ def check(label, ok, detail=""):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from note_chunks import frontmatter_fields, read_note  # noqa: E402,F401
 from policy_index import active_policy_surface  # noqa: E402
+from thales_index import thales_surface  # noqa: E402
 from role_harness import list_roles  # noqa: E402
 from contract_copy import validate_contract_copies  # noqa: E402
 from installation import manifest_problems  # noqa: E402
@@ -70,6 +71,13 @@ def validate_vault(vault):
               f"{len(roles)} roles")
     except ValueError as exc:
         check("active role surface is well formed", False, str(exc))
+    try:
+        thales_notes = thales_surface(vault)
+        total_kb = sum(rec["bytes"] for rec in thales_notes) / 1024
+        check("Thales working-memory surface is readable", True,
+              f"{len(thales_notes)} notes ({total_kb:.1f} KB)")
+    except ValueError as exc:
+        check("Thales working-memory surface is readable", False, str(exc))
 
 
 NOT_SHIPPED = {"install.py"}
