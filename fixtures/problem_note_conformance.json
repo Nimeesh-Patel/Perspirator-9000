@@ -65,6 +65,30 @@
       "reviewable": false
     },
     {
+      "name": "inline code at line start does not open a fence",
+      "text": "```term``` in a question\n***\nAnswer.",
+      "has_separator": true,
+      "problem": "```term``` in a question",
+      "conjecture": "Answer.",
+      "reviewable": true
+    },
+    {
+      "name": "a shorter run cannot close a longer fence",
+      "text": "````md\n```\n***\n````\nQ\n***\nA",
+      "has_separator": true,
+      "problem": "````md\n```\n***\n````\nQ",
+      "conjecture": "A",
+      "reviewable": true
+    },
+    {
+      "name": "indented rule inside a YAML block is not the end of properties",
+      "text": "---\nsummary: |\n  ---\n  ***\ncategory: Default\n---\nQ\n***\nA",
+      "has_separator": true,
+      "problem": "Q",
+      "conjecture": "A",
+      "reviewable": true
+    },
+    {
       "name": "first authored separator wins",
       "text": "Problem.\n***\nFirst answer.\n***\nSecond marker stays in the answer.",
       "has_separator": true,

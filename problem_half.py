@@ -22,6 +22,17 @@ def normalize(text):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def fence_width(line, width):
+    """A code span cannot open a block. Closing runs must cover the opener."""
+    marker = re.fullmatch(r"(`{3,})([^`]*)", line.strip())
+    if not marker:
+        return width
+    run = len(marker[1])
+    if not width:
+        return run
+    return 0 if run >= width and not marker[2] else width
+
+
 def parse_note(text: str):
     """Return one normalized structural representation of a note.
 
@@ -46,14 +57,11 @@ def parse_note(text: str):
     body = normalized[body_start:]
     separator = None
     pos = 0
-    in_fence = False
+    width = 0
     for line in body.splitlines(keepends=True):
         stripped = line.rstrip("\n").strip()
-        if stripped.startswith("```"):
-            in_fence = not in_fence
-            pos += len(line)
-            continue
-        if not in_fence and stripped == "***":
+        width = fence_width(stripped, width)
+        if not width and stripped == "***":
             separator = (body_start + pos,
                          body_start + pos + len(line.rstrip("\n")))
             break

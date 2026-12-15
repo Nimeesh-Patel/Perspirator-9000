@@ -14,12 +14,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from problem_half import parse_note  # noqa: E402
+from problem_half import fence_width, parse_note  # noqa: E402
 
 WIKILINK = re.compile(r"\[\[([^\]\|#]+)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 LIST_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+\S")
-FENCE = re.compile(r"^\s*```")
 THEMATIC = re.compile(r"^\s*---\s*$")
 
 # Two different questions were being answered by one flat list per tool, which
@@ -352,7 +351,7 @@ def _blocks(body):
         offsets.append(pos)
         pos += len(line) + 1
 
-    blocks, current, start, in_fence = [], [], None, False
+    blocks, current, start, width = [], [], None, 0
 
     def flush():
         nonlocal current, start
@@ -361,16 +360,13 @@ def _blocks(body):
         current, start = [], None
 
     for idx, line in enumerate(lines):
-        if FENCE.match(line):
-            in_fence = not in_fence
+        previous, width = width, fence_width(line, width)
+        if previous or width:
             if start is None:
                 start = offsets[idx]
             current.append(line)
-            if not in_fence:
+            if not width:
                 flush()
-            continue
-        if in_fence:
-            current.append(line)
             continue
         if not line.strip():
             flush()
