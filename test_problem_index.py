@@ -120,7 +120,28 @@ class RootProblemIndexTests(unittest.TestCase):
         self.assertEqual(records["Challenged"]["criticises"], ["Objection.md"])
         self.assertEqual(records["Second"]["criticises"], [])
         self.assertEqual(records["Malformed"]["criticisms"], [])
+        self.assertIsNone(records["Malformed"]["deck"])
         self.assertIn("must be links", records["Malformed"]["criticisms_error"])
+
+    def test_quoted_projection_keys_and_inline_comments(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+            path = Path(tmp) / "Example.md"
+            for fm, deck in [
+                ('"collection": Output', None),
+                ("'exclude_resurface': true", None),
+                ('category: ["A, B"] # one deck', "A, B"),
+                ('category: ["A #1",] # one deck', "A #1"),
+                ('category: [null]', None),
+                ('category: # a list\n  # note\n  - "A: B"', 'A: B'),
+                ('category: null # empty', "Default"),
+                ('category: A\n"category": B', None),
+                ('category: 123', None),
+                ('category: "123"', '123'),
+                ('category: [true]', None),
+                ('category:\n  nested: deck', None),
+            ]:
+                path.write_text(f"---\n{fm}\n---\nQ\n***\nA", encoding="utf-8")
+                self.assertEqual(index_note(path, path.parent)["deck"], deck, fm)
 
     def test_printed_index_is_utf8_whatever_the_console_code_page(self):
         root = Path(__file__).resolve().parent

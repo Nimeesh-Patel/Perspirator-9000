@@ -166,13 +166,10 @@ zeta eta theta iota kappa.
             self.assertTrue(all(unit["side"] == "problem"
                                      for unit in nc.all_chunks(root, side="problem")), "side filter")
 
-            category, up = nc.parse_frontmatter(
-                "category: Morality\nup:\n  - '[[epistemology]]'")
-            self.assertTrue(category == "Morality" and up == ["epistemology"], "frontmatter category + up")
+            self.assertEqual(nc.parent_links("up:\n  - '[[epistemology]]'"), ["epistemology"])
             self.assertTrue(nc.frontmatter_fields(PROBLEM_NOTE).get("category") == "Morality", "frontmatter_fields reads top-level keys")
-            category, up = nc.parse_frontmatter(
-                'up:\n- [[first parent]]\n- [[second parent]]\ncategory: Default')
-            self.assertTrue(category == 'Default' and up == ['first parent', 'second parent'], 'frontmatter accepts unindented YAML up lists')
+            self.assertEqual(nc.parent_links('up:\n- [[first parent]]\n- [[second parent]]\ncategory: Default'),
+                             ['first parent', 'second parent'])
             refs, existing, _ = nc.vault_links(root)
             self.assertTrue(p_problem in refs.get("precautionary principle", set()), "vault_links finds referrers")
             self.assertTrue("fenced" in existing, "vault_links lists existing stems")

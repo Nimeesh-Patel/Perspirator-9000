@@ -97,6 +97,12 @@ def _strip_yaml_comment(value):
     value = value.strip()
     if not value:
         return value
+    if value.startswith("[") and "]" in value:
+        end = value.rfind("]") + 1
+        if value[end:].lstrip().startswith("#"):
+            return value[:end]
+        if end == len(value):
+            return value
     if value[0] in "'\"":
         quote = value[0]
         escaped = False
@@ -156,10 +162,10 @@ def frontmatter_entries(fm):
             item = lines[i].strip()
             if item.startswith("- ") or item == "-":
                 items.append(item[1:].strip())
-            elif item:
+            elif item and not item.startswith("#"):
                 other.append(item)
             i += 1
-        yield key.strip(), inline.strip(), items, other
+        yield _scalar(key), inline.strip(), items, other
 
 
 _YAML_NULL = ("", "~", "null", "Null", "NULL")
@@ -168,6 +174,7 @@ _YAML_NULL = ("", "~", "null", "Null", "NULL")
 def _entries(inline, items):
     """A key's authored entries, still quoted: a flow list's parts, the inline
     scalar, or the block items under an empty or null value."""
+    inline = _strip_yaml_comment(inline)
     if inline.startswith("[") and inline.endswith("]"):
         # A comma inside a quoted title/alias is content, not a list boundary.
         parts, start, quote, escaped = [], 1, None, False
@@ -190,7 +197,7 @@ def _entries(inline, items):
         if quote:
             return [inline]  # malformed value; never invent shorter entries
         parts.append(inline[start:-1].strip())
-        return parts if inline[1:-1].strip() else []
+        return parts if parts[-1] else parts[:-1]
     return items if inline in _YAML_NULL else [inline, *items]
 
 
@@ -198,6 +205,21 @@ def _values(inline, items):
     """A key's scalar values. An unquoted null is YAML's empty value, as in
     Interest; a quoted "null" is text."""
     return [_scalar(entry) for entry in _entries(inline, items) if entry not in _YAML_NULL]
+
+
+def _deck_entries(inline, items, other):
+    """Reject non-text category values instead of inventing deck names."""
+    if other:
+        return None
+    values = []
+    for entry in _entries(inline, items):
+        value = _strip_yaml_comment(entry)
+        if (value in _YAML_NULL or value in ("true", "True", "TRUE", "false", "False", "FALSE")
+                or value.startswith(("{", "[")) or (": " in value and not value.startswith(("'", '"')))
+                or re.fullmatch(r"[+-]?(?:0x[\da-fA-F]+|0o[0-7]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)", value)):
+            return None
+        values.append(_scalar(value))
+    return values
 
 
 def projection_fields(fm):
@@ -217,7 +239,7 @@ def projection_fields(fm):
         "exclude_resurface": False,
     }
     seen = set()
-    for key, inline, items, _ in frontmatter_entries(fm):
+    for key, inline, items, other in frontmatter_entries(fm):
         if key and not key.startswith("#"):
             # Interest's YAML parser rejects a repeated key, and with it the
             # whole discovery, so the note has no deck at all.
@@ -232,7 +254,11 @@ def projection_fields(fm):
             if not items and raw in ("true", "True", "TRUE"):
                 fields["exclude_resurface"] = True
             continue
-        names = list(dict.fromkeys(name for name in _values(inline, items) if name))
+        values = _values(inline, items) if key == "collection" else _deck_entries(inline, items, other)
+        if values is None:
+            fields["category_error"] = "category must name one deck as text"
+            continue
+        names = list(dict.fromkeys(name for name in values if name))
         if key == "collection":
             fields["collection"] = names[0] if names else ""
         elif len(names) == 1 and fields["category"] is None:
@@ -242,11 +268,11 @@ def projection_fields(fm):
     return fields
 
 
-def parse_frontmatter(fm):
-    """category (the deck name) and up: parents, without a YAML dependency."""
+def parent_links(fm):
+    """Distinct up: parents in authored order."""
     up = [link for key, inline, items, _ in frontmatter_entries(fm) if key == "up"
           for value in [inline, *items] for link in extract_links(value)]
-    return projection_fields(fm)["category"], list(dict.fromkeys(up))
+    return list(dict.fromkeys(up))
 
 
 CRITICISMS_KEY = "criticisms"

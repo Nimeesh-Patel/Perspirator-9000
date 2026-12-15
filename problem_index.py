@@ -28,7 +28,7 @@ Output (JSON array), one object per problem note:
       "category": "<category: deck name (string or one-item list), or null>",
       "collection": "<collection: value; \"\" if the key is empty; null if absent>",
       "deck": "<deck Interest projects to: category or Default; null when
-                collection: withdraws the note or category names >1 deck>",
+                excluded or when category or criticisms metadata is invalid>",
       "category_error": "<why category: is unusable, or null>",
       "up":       ["<parent note name>", ...],   # [[..]] under up:
       "criticisms": ["<link target>", ...],  # notes holding open objections to this one
@@ -54,7 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from problem_half import parse_note  # noqa: E402
 from contracts import emit_json_utf8  # noqa: E402
 from link_targets import link_key, vault_link_targets  # noqa: E402
-from note_chunks import (criticism_targets, extract_links, parse_frontmatter,  # noqa: E402
+from note_chunks import (criticism_targets, extract_links, parent_links,  # noqa: E402
                          projection_fields)
 
 
@@ -66,16 +66,12 @@ def index_note(path: Path, vault_root: Path):
     if not parsed["has_separator"]:
         return None  # not a problem note
 
-    category, up = parse_frontmatter(frontmatter or "")
     projection = projection_fields(frontmatter or "")
-    if projection["collection"] is not None or projection["exclude_resurface"]:
-        deck = None
-    elif projection["category_error"]:
-        deck = None
-    else:
-        deck = category or "Default"
-
+    category = projection["category"]
     criticisms, criticisms_error = criticism_targets(frontmatter or "")
+    blocked = (projection["collection"] is not None or projection["exclude_resurface"]
+               or projection["category_error"] or criticisms_error)
+    deck = None if blocked else category or "Default"
     rel = path.relative_to(vault_root).as_posix()
     return {
         "name": path.stem,
@@ -86,7 +82,7 @@ def index_note(path: Path, vault_root: Path):
         "exclude_resurface": projection["exclude_resurface"],
         "deck": deck,
         "category_error": projection["category_error"],
-        "up": up,
+        "up": parent_links(frontmatter or ""),
         "criticisms": criticisms,
         "criticisms_error": criticisms_error,
         "criticises": [],
