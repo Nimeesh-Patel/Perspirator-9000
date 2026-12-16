@@ -1,7 +1,6 @@
 import argparse
 import contextlib
 import io
-import os
 import subprocess
 import sys
 import tempfile
@@ -32,12 +31,13 @@ class AdapterDeclarationTests(unittest.TestCase):
         self.assertEqual(directories["Codex"].name, "codex-target")
 
     def test_vault_is_explicit_or_environment_derived(self):
-        with patch.dict(os.environ, {VAULT_ENV: "configured-vault"}):
+        # Restoring the real environment loses empty Git config values on Windows.
+        with patch("adapters.os.environ", {VAULT_ENV: "configured-vault"}):
             parser = argparse.ArgumentParser()
             add_vault_argument(parser)
             self.assertEqual(parser.parse_args([]).vault, "configured-vault")
 
-        with patch.dict(os.environ, {}, clear=True):
+        with patch("adapters.os.environ", {}):
             parser = argparse.ArgumentParser()
             add_vault_argument(parser)
             with contextlib.redirect_stderr(io.StringIO()):

@@ -47,7 +47,7 @@ class ObsidianDiscoveryTests(unittest.TestCase):
             with (
                 patch("obsidian_cli.shutil.which", return_value=None),
                 patch("obsidian_cli.sys.platform", "win32"),
-                patch.dict(os.environ, {"ProgramFiles": tmp}),
+                patch("obsidian_cli.os.environ", {**os.environ, "ProgramFiles": tmp}),
             ):
                 self.assertEqual(default_executable(), str(executable))
 

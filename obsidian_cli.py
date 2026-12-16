@@ -5,6 +5,7 @@ vault-relative ``path=`` contract and returns explicit unavailability instead
 of silently confusing a closed app or stale CLI index with an empty result.
 """
 
+import base64
 import json
 import os
 import re
@@ -82,7 +83,7 @@ class ObsidianCLI:
         self._context_cache = {}
         self._name_index = None
 
-    def _run(self, argv):
+    def _run(self, argv, *, preserve_lines=False):
         try:
             completed = self.runner(
                 argv, cwd=str(self.vault), capture_output=True, text=True,
@@ -104,7 +105,8 @@ class ObsidianCLI:
                     "data": parsed(stdout, as_json=as_json), "error": stderr or
                     f"exit {completed.returncode}"}
         return {"ok": True, "status": "ok", "argv": argv,
-                "data": parsed(stdout, as_json=as_json), "error": None}
+                "data": stdout.splitlines() if preserve_lines else parsed(stdout, as_json=as_json),
+                "error": None}
 
     def probe(self):
         """Ask the running application which vault it has open.
@@ -148,6 +150,62 @@ class ObsidianCLI:
                 continue
             argv.append(key if value is True else f"{key}={value}")
         return self._run(argv)
+
+    def passage_links(self, path):
+        """Batch native resolved links with positions and frontmatter keys.
+
+        The links/backlinks CLI listings omit both. Only transfer metadata for
+        the named file and its immediate neighbours. Treat paths as data.
+        """
+        probe = self.probe()
+        if not probe["ok"]:
+            raise ValueError(probe["error"])
+        encoded = base64.b64encode(exact_path(path).encode()).decode()
+        code = """(() => {
+          const seed = new TextDecoder().decode(Uint8Array.from(atob('PATH64'),c=>c.charCodeAt(0)));
+          const m=app.metadataCache, v=app.vault, graph=m.resolvedLinks;
+          const files=new Set([seed,...Object.keys(graph[seed]||{})]);
+          for(const [p,links] of Object.entries(graph)) if(links[seed])files.add(p);
+          const result={};
+          for(const p of files){
+            if(!p.endsWith('.md'))continue;
+            const f=v.getAbstractFileByPath(p), cache=f && m.getFileCache(f);
+            if(!cache || f.path!==p){result[p]=null;continue}
+            const links=[];
+            for(const l of [...cache.links||[],...cache.embeds||[],...cache.frontmatterLinks||[]]){
+              const target=m.getFirstLinkpathDest(l.link.split('#')[0],p)?.path;
+              if(target===p || (target && !target.endsWith('.md')))continue;
+              if(p!==seed && target!==seed && !l.key?.startsWith('criticisms'))continue;
+              links.push({to:target||null,raw:l.original,key:l.key,line:l.position?.start.line});
+            }
+            result[p]={links,collection:cache.frontmatter?.collection};
+          }
+          return JSON.stringify(result);
+        })()""".replace("PATH64", encoded).replace("\n", " ")
+        result = self._run([self.executable, f"vault={self.vault_name}", "eval", f"code={code}"])
+        if not result["ok"]:
+            raise ValueError(result["error"])
+        lines = result["data"]
+        if not isinstance(lines, list) or len(lines) != 1 or not lines[0].startswith("=> "):
+            raise ValueError("missing Obsidian link metadata")
+        data = json.loads(lines[0][3:])
+        if not isinstance(data, dict) or not data.get(path):
+            raise ValueError("Obsidian could not verify this exact note")
+        return data
+
+    def sync_diff(self, path, version):
+        if version < 1:
+            raise ValueError("Sync versions start at 1")
+        if not self.probe()["ok"]:
+            raise ValueError(self.probe()["error"])
+        result = self._run([self.executable, f"vault={self.vault_name}", "diff",
+                            f"path={exact_path(path)}", "filter=sync", f"from={version}"],
+                           preserve_lines=True)
+        lines = result["data"]
+        if not result["ok"] or len(lines) < 2 or not lines[0].startswith(
+                f"--- {path} (Sync #{version},") or lines[1] != f"+++ {path} (current)":
+            raise ValueError(result["error"] or "unverified Sync diff, check the version and path")
+        return "\n".join(lines)
 
     def name_candidates(self, name):
         """Find every matching Markdown name or alias in Obsidian's listings."""

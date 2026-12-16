@@ -32,6 +32,42 @@ class ContextQueryTests(unittest.TestCase):
     def nominate(self, **kwargs):
         return cq.nominate(self.vault, max_bytes=1000000, **kwargs)
 
+    @patch("obsidian_cli.ObsidianCLI")
+    def test_revisit_distinguishes_passage_parent_and_objection(self, cli):
+        self.write("Essay.md", "---\ncollection: Output\n---\nClaim here.\n\n[[One]]")
+        self.write("Question.md", "---\nup: '[[Essay]]'\ncriticisms: ['[[Gap]]']\n---\nQ\n***\nA")
+        graph = {"Essay.md": dict(collection=["Output"], links=[
+                    dict(to="One.md", raw="[[One]]", line=5)]),
+                 "Question.md": dict(links=[dict(to="Essay.md", key="up", raw="[[Essay]]"),
+                                            dict(to="Gap.md", key="criticisms.0", raw="[[Gap]]")])}
+        cli.return_value.passage_links.return_value = graph
+        cli.return_value.sync_diff.return_value = "older version"
+        first = cq.revisit(self.vault, "Essay.md", from_sync=3, limit=1)
+        self.assertEqual(first["records"][0]["via"], "problem names output in up")
+        self.assertTrue(first["records"][0]["objection"])
+        self.assertEqual(first["sync_diff"], "older version")
+        rest = cq.revisit(self.vault, "Essay.md", offset=first["scope"]["next_offset"])
+        self.assertEqual(rest["records"][0]["passage"], "Claim here.\n[[One]]")
+        self.assertEqual(rest["records"][1]["field"], "up")
+        self.assertEqual(rest["status"], "complete")
+        self.write("Essay.md", "changed")
+        cli.return_value.sync_diff.side_effect = ValueError("unavailable version")
+        result = cq.revisit(self.vault, "Essay.md", from_sync=9)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["scope"]["errors"], 2)
+        self.assertTrue(all("passage" not in row for row in result["records"]))
+
+    @patch("obsidian_cli.ObsidianCLI")
+    def test_revisit_does_not_spread_to_incidental_backlinks(self, cli):
+        cli.return_value.passage_links.return_value = {
+            "One.md": dict(links=[dict(to=None, raw="[[missing]]")]),
+            "Other.md": dict(links=[dict(to="unrelated.md", raw="[[unrelated]]", key="criticisms")])}
+        result = cq.revisit(self.vault, "One.md")
+        self.assertEqual(result["records"], [])
+        self.assertIn("unresolved", result["errors"][0])
+        with self.assertRaises(ValueError):
+            cq.revisit(self.vault, "../One.md")
+
     def test_named_paths_open_only_the_supplied_originals_without_the_model(self):
         with patch.object(nb, "match_batch", side_effect=AssertionError("ranker loaded")), \
                 patch.object(cq, "note_observation", wraps=cq.note_observation) as observe:

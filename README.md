@@ -54,6 +54,31 @@ and pass selected paths to Perspirator for source checks. Optional question
 facets (`--text`) rank neighbours and ambiguous name candidates against the
 same index. Only verified indexed revisions supply scores or excerpts.
 
+Two on-demand reads share that entry point. Neither needs the embedding model.
+
+```bash
+python context_query.py chats --text "distinctive phrase"
+python context_query.py chats --at "<locator from a result>"
+python context_query.py revisit --vault "/path/to/vault" --path "Draft.md"
+python context_query.py revisit --vault "/path/to/vault" --path "Question.md" --from-sync 3
+```
+
+`chats` scans local Claude Code project logs, Codex rollout logs and Gemini
+Antigravity brain transcripts. Compressed Codex logs use the same optional
+`zstandard` package as Anki backups. Search covers literal phrases in visible
+user turns by default. A locator checks file identity, line and message text.
+Surrounding messages follow log order and can include quotations or branches.
+Read coverage and truncation before using a passage. Results may be private.
+There is no persistent index, network service or export of transcripts.
+
+`revisit` uses the running Obsidian desktop app to locate link passages and
+explicit objections. It also follows criticisms on linked questions and
+children that name an Output in `up`. For a comparison, choose the numbered
+version from Obsidian's current Sync history for that path. Version numbers
+can move. Check the date in the returned header. Use `--offset` to continue
+a page. The results describe references and text changes. The vault's
+`Recall` policy governs interpretation.
+
 Local agents use the shared tools directly. Reinstall an adapter when its
 template changes or either directory moves.
 

@@ -263,9 +263,114 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
     return result
 
 
+def revisit(vault, path, *, from_sync=None, limit=10, offset=0):
+    """Show the actual passages around a question without inferring dependencies."""
+    from obsidian_cli import ObsidianCLI
+
+    if not 1 <= limit <= 30 or offset < 0:
+        raise ValueError("use limit 1..30 and nonnegative offset")
+    vault = Path(vault).expanduser().resolve(strict=True)
+    seed = markdown_path(path)
+    client = ObsidianCLI(vault, timeout=15)
+    original = snapshot(seed, exact_path(seed, vault, inside=vault))
+    graph = client.passage_links(seed)
+    errors, edges = [], []
+    output = set()
+    for source, node in graph.items():
+        if not node:
+            errors.append(f"missing metadata: {source}")
+            continue
+        collection = node.get("collection")
+        if "Output" in (collection if isinstance(collection, list) else [collection]):
+            output.add(source)
+        for link in node["links"]:
+            target = link["to"]
+            key = link.get("key", "body")
+            objection = key.split(".")[0] == "criticisms"
+            if source != seed and target != seed and not objection:
+                continue
+            if not target:
+                errors.append(f"unresolved in {source}: {link['raw'][:140]}")
+                continue
+            edges.append(dict(source=source, target=target, field=key,
+                              line=link["line"]+1 if "line" in link else None,
+                              link=link["raw"], objection=objection))
+    # Outputs can point at a problem in prose, or be named only by its up field.
+    linked = {e["target"] for e in edges if e["source"] == seed}
+    if seed in output:
+        linked.update(e["source"] for e in edges if e["target"] == seed
+                      and e["field"].split(".")[0] == "up")
+    edges = [e for e in edges if seed in (e["source"], e["target"]) or e["source"] in linked]
+    for edge in edges:
+        edge["outputs"] = sorted({edge["source"], edge["target"]} & output)
+        if seed not in (edge["source"], edge["target"]):
+            edge["via"] = "linked problem" if any(
+                e["source"] == seed and e["target"] == edge["source"] for e in edges
+            ) else "problem names output in up"
+    edges.sort(key=lambda e: (not e["objection"], not e["outputs"],
+                              e["source"].startswith("memory/"), e["field"] != "body",
+                              e["source"], e["line"] or 0))
+    sources, records = {seed: original}, []
+    for edge in edges[offset:offset + limit]:
+        name = edge["source"]
+        try:
+            if name not in sources:
+                sources[name] = snapshot(name, exact_path(name, vault, inside=vault))
+            text = sources[name]["text"]
+            if edge["line"]:
+                lines = text.splitlines()
+                number = edge["line"] - 1
+                line = lines[number]
+                index = line.index(edge["link"])
+                passage = line[max(0, index-360):index+len(edge["link"])+100]
+                if line.strip() == edge["link"] and name in output:
+                    preceding = next((l for l in reversed(lines[:number]) if l.strip()), "")
+                    if preceding and preceding != "---":
+                        passage = preceding[-360:] + "\n" + passage
+                edge["passage"] = passage
+            elif edge["link"] not in (parse_note(text.lstrip("\ufeff"))["frontmatter"] or ""):
+                raise ValueError("metadata link changed")
+            records.append(edge)
+        except (IndexError, OSError, ValueError) as exc:
+            errors.append(f"verify source again: {name}: {exc}")
+    diff = None
+    if from_sync is not None:
+        try:
+            diff = client.sync_diff(seed, from_sync)
+            if len(diff) > 4000:
+                errors.append("diff excerpt only, read the full version in Obsidian")
+                diff = diff[:4000]
+        except ValueError as exc:
+            errors.append(str(exc))
+    if any(f["status"] != "current" for f in freshness(sources.values())):
+        raise ValueError("source changed during lookup, repeat with current notes")
+    return provider_result("obsidian", "revisit", "partial" if errors else "complete",
+                           scope={"path": seed, "links": len(edges), "offset": offset,
+                                  "next_offset": offset+limit if offset+limit < len(edges) else None,
+                                  "errors": len(errors), "from_sync": from_sync},
+                           freshness={"source_sha256": {p: s["sha256"] for p, s in sources.items()}},
+                           records=records, errors=errors[:5], sync_diff=diff)
+
+
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    again = sub.add_parser("revisit", help="inspect draft passages, objections and a Sync revision")
+    add_vault_argument(again)
+    again.add_argument("--path", required=True, help="exact vault-relative Markdown file")
+    again.add_argument("--from-sync", type=int, help="compare this numbered Sync version with current")
+    again.add_argument("--limit", type=int, default=10)
+    again.add_argument("--offset", type=int, default=0)
+    from conversation_query import STORES
+    chats = sub.add_parser("chats", help="find local exchanges without copying transcripts")
+    select = chats.add_mutually_exclusive_group(required=True)
+    select.add_argument("--text", action="append", help="literal phrase, repeat to require all")
+    select.add_argument("--at", help="reopen a search result with surrounding visible messages")
+    chats.add_argument("--host", choices=STORES)
+    chats.add_argument("--include-replies", action="store_true", help="also search assistant messages")
+    chats.add_argument("--limit", type=int, default=6)
+    chats.add_argument("--offset", type=int, default=0,
+                       help="skip results, or skip characters of the selected turn with --at")
     command = sub.add_parser("nominate", help="check exact note paths and nominate by ranked facets")
     add_vault_argument(command)
     command.add_argument("--text", action="append", default=[],
@@ -289,6 +394,17 @@ def arguments(argv=None):
 def main(argv=None):
     args = arguments(argv)
     try:
+        if args.command == "revisit":
+            emit_json_utf8(revisit(args.vault, args.path, from_sync=args.from_sync,
+                                   limit=args.limit, offset=args.offset))
+            return 0
+        if args.command == "chats":
+            from conversation_query import lookup
+            result = lookup(terms=args.text or (), at=args.at, host=args.host,
+                            include_replies=args.include_replies, limit=args.limit,
+                            offset=args.offset)
+            emit_json_utf8(result)
+            return int(result["status"] == "unavailable")
         result = nominate(args.vault, texts=args.text, names=args.name, paths=args.path, k=args.k,
                           graph=args.graph, corpus=args.corpus, rank=args.rank,
                           refresh_index=not args.no_refresh, max_bytes=args.max_bytes)
