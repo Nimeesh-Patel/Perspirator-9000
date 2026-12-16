@@ -66,7 +66,12 @@ python context_query.py revisit --vault "/path/to/vault" --path "Question.md" --
 `chats` scans local Claude Code project logs, Codex rollout logs and Gemini
 Antigravity brain transcripts. Compressed Codex logs use the same optional
 `zstandard` package as Anki backups. Search covers literal phrases in visible
-user turns by default. A locator checks file identity, line and message text.
+user turns by default. Narrow it with `--thread <ID>` or `--since YYYY-MM-DD`
+(local midnight, using message dates, so date-only searches still scan logs).
+Gemini uses the full transcript when available. A locator checks the logical
+source, line and message text, including for older compact references.
+Compact reads report partial coverage. With `--at`, `has_more` indicates
+whether a later chunk exists.
 Surrounding messages follow log order and can include quotations or branches.
 Read coverage and truncation before using a passage. Results may be private.
 There is no persistent index, network service or export of transcripts.

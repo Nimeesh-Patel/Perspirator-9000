@@ -160,7 +160,8 @@ class ObsidianCLI:
         probe = self.probe()
         if not probe["ok"]:
             raise ValueError(probe["error"])
-        encoded = base64.b64encode(exact_path(path).encode()).decode()
+        path = exact_path(path)
+        encoded = base64.b64encode(path.encode()).decode()
         code = """(() => {
           const seed = new TextDecoder().decode(Uint8Array.from(atob('PATH64'),c=>c.charCodeAt(0)));
           const m=app.metadataCache, v=app.vault, graph=m.resolvedLinks;
@@ -194,12 +195,13 @@ class ObsidianCLI:
         return data
 
     def sync_diff(self, path, version):
+        path = exact_path(path)
         if version < 1:
             raise ValueError("Sync versions start at 1")
         if not self.probe()["ok"]:
             raise ValueError(self.probe()["error"])
         result = self._run([self.executable, f"vault={self.vault_name}", "diff",
-                            f"path={exact_path(path)}", "filter=sync", f"from={version}"],
+                            f"path={path}", "filter=sync", f"from={version}"],
                            preserve_lines=True)
         lines = result["data"]
         if not result["ok"] or len(lines) < 2 or not lines[0].startswith(

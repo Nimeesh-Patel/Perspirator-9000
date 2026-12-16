@@ -50,7 +50,11 @@ class ConversationTests(unittest.TestCase):
         item = result["records"][0]
         self.assertEqual(item["thread"], "thread")
         self.assertIn("tail", item["text"])
-        self.assertEqual(lookup(home=self.home, at=item["at"], offset=2500)["records"][0]["text"], " tail")
+        self.assertTrue(lookup(home=self.home, at=item["at"])["records"][0]["has_more"])
+        last = lookup(home=self.home, at=item["at"], offset=2500)["records"][0]
+        self.assertEqual(last["text"], " tail")
+        self.assertTrue(last["truncated"])
+        self.assertFalse(last["has_more"])
         try:
             import zstandard
         except ImportError:
@@ -73,3 +77,40 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(search("question")["status"], "partial")
         with self.assertRaises(ValueError):
             lookup(home=self.home, at="../arbitrary")
+
+    def test_gemini_full_search_and_old_compact_locators(self):
+        folder = ".gemini/antigravity/brain/session/.system_generated/logs/"
+        question = dict(type="USER_INPUT", content="<USER_REQUEST>Question</USER_REQUEST>")
+        short = dict(type="PLANNER_RESPONSE", content="answer", truncated_fields=["content"])
+        self.log(folder+"transcript.jsonl", question, short)
+        def search(term):
+            return lookup(home=self.home, terms=[term], host="gemini", include_replies=True)
+        self.assertEqual(search("last line")["status"], "partial")
+        old = search("question")["records"][0]["at"]
+        clipped = search("answer")["records"][0]["at"]
+        self.log(folder+"transcript_full.jsonl", question,
+                 dict(type="PLANNER_RESPONSE", content="answer last line"),
+                 dict(type="USER_INPUT", content="<USER_REQUEST>" + "x"*5000 + " Stage 3</USER_REQUEST>"))
+        self.assertEqual(search("answer")["scope"]["matches"], 1)
+        self.assertEqual(search("Stage 3")["status"], "complete")
+        self.assertIn("Stage 3", search("Stage 3")["records"][0]["text"])
+        self.assertEqual(lookup(home=self.home, at=old)["records"][1]["text"], "answer last line")
+        result = lookup(home=self.home, at=clipped)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["records"][1]["text"], "answer")
+
+    def test_filter_by_message_date_and_session_identity(self):
+        for session in ("one", "two"):
+            self.log(f".codex/sessions/2026/01/01/rollout-{session}.jsonl",
+                     dict(type="session_meta", payload=dict(id=session)),
+                     *(dict(type="event_msg", timestamp=stamp,
+                            payload=dict(type="user_message", message="topic " + str(stamp)))
+                       for stamp in ("2026-01-03T00:00:00Z", "2026-01-01T00:00:00Z",
+                                     "2026-01-04T00:00:00Z", None, "invalid")))
+        result = lookup(home=self.home, terms=["topic"], thread="one", since="2026-01-02", limit=1)
+        self.assertEqual(result["scope"]["matches"], 2)
+        self.assertEqual(result["records"][0]["thread"], "one")
+        self.assertEqual(result["records"][0]["date"], "2026-01-04T00:00:00Z")
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(lookup(home=self.home, terms=["topic"], thread="one")["scope"]["matches"], 5)
+        self.assertEqual(lookup(home=self.home, terms=["topic"], thread="missing")["status"], "unavailable")

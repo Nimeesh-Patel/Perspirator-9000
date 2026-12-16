@@ -1,7 +1,8 @@
 """Local transcript lookup for context_query. No persistent index or writes."""
 
+from bisect import insort
 from collections import deque
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import io
 import json
@@ -14,7 +15,7 @@ from role_harness import reparse
 STORES = {
     "claude": (".claude/projects", "*/*.jsonl"),
     "codex": (".codex/sessions", "*/*/*/rollout-*.jsonl*"),
-    "gemini": (".gemini/antigravity/brain", "*/.system_generated/logs/transcript.jsonl"),
+    "gemini": (".gemini/antigravity/brain", "*/.system_generated/logs"),
 }
 
 
@@ -71,8 +72,22 @@ def open_log(path):
     return io.BufferedReader(zstandard.open(path, "rb"))
 
 
+def logs(root, pattern, name, at):
+    for path in sorted(root.glob(pattern)):
+        if name == "gemini":
+            full = path / "transcript_full.jsonl"
+            compact = path / "transcript.jsonl"
+            if full.exists():
+                yield full
+                if not at or not compact.exists():
+                    continue
+            yield compact
+        elif path.name.endswith((".jsonl", ".jsonl.zst")):
+            yield path
+
+
 def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offset=0,
-           home=None):
+           thread=None, since=None, home=None):
     """Search literal phrases or reopen one verified turn with its adjacent messages."""
     home = home or Path.home()
     terms = [" ".join(t.casefold().split()) for t in terms]
@@ -80,36 +95,52 @@ def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offs
         raise ValueError("supply nonempty --text or --at, limit 1..20 and nonnegative offset")
     if at and not re.fullmatch(r"[0-9a-f]{20}:\d+:[0-9a-f]{20}", at):
         raise ValueError("use the exact locator from a search result")
+    if at and (thread or since):
+        raise ValueError("--thread and --since filter searches only")
+    cutoff = date.fromisoformat(since) if since else None
     matches, errors, counts = [], [], {}
-    total = skipped = 0
+    total = skipped = truncated = 0
     for name, (directory, pattern) in STORES.items():
         if host and name != host:
             continue
         root = home / directory
         counts[name] = 0
-        for path in sorted(root.glob(pattern)):
-            if not (path.name.endswith(".jsonl") or path.name.endswith(".jsonl.zst")):
-                continue
+        for path in logs(root, pattern, name, at):
+            if at and matches:
+                break
             relative = path.relative_to(home).as_posix()
-            key = digest(relative.removesuffix(".zst"))
+            # Both Gemini representations share the old logical path. Recheck
+            # line and text digest before accepting either as the selected turn.
+            identity = path.with_name("transcript.jsonl") if name == "gemini" else path
+            key = digest(identity.relative_to(home).as_posix().removesuffix(".zst"))
             if at and key != at.split(":")[0]:
+                continue
+            session = path.parents[2].name if name == "gemini" else path.name.split(".")[0]
+            if thread and name != "codex" and session != thread:
                 continue
             if not path.is_file() or any(reparse(p) for p in (path, *path.parents) if p.is_relative_to(home)):
                 errors.append([relative, "not a regular local log"])
                 continue
-            thread = path.parents[2].name if name == "gemini" else path.name.split(".")[0]
+            if name == "gemini" and path.name == "transcript.jsonl":
+                errors.append([relative, "compact Gemini transcript may omit content"])
             previous = None
             nearby = deque(maxlen=2)
             remaining = None
             try:
                 with open_log(path) as stream:
-                    counts[name] += 1
                     for line, raw in enumerate(stream, 1):
                         try:
                             row = json.loads(raw)
-                            if row.get("type") == "session_meta":
-                                thread = row["payload"]["id"]
+                            if name == "codex" and row.get("type") == "session_meta":
+                                session = row["payload"]["id"]
+                                if thread and session != thread:
+                                    break
                                 continue
+                            if thread and session != thread:
+                                continue
+                            if (name == "gemini" and row.get("type") in ("USER_INPUT", "PLANNER_RESPONSE")
+                                    and "content" in (row.get("truncated_fields") or [])):
+                                truncated += 1
                             turn = visible_turn(name, row)
                             if not turn or not turn[1].strip():
                                 continue
@@ -125,24 +156,35 @@ def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offs
                             previous = None
                             continue
                         previous = role, text, kind
-                        locator = f"{key}:{line}:{digest(role + chr(0) + text)}"
+                        stamp = row.get("timestamp") or row.get("created_at")
                         if not at:
                             if role != "user" and not include_replies:
                                 continue
                             folded = " ".join(text.casefold().split())
                             if not all(t in folded for t in terms):
                                 continue
+                            try:
+                                when = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if stamp else None
+                                day = when.astimezone().date() if when else None
+                                order = -when.timestamp() if when else float("inf")
+                            except (TypeError, ValueError, AttributeError, OverflowError, OSError):
+                                day, order = None, float("inf")
+                            if not day and (stamp or cutoff):
+                                skipped += 1
+                            if cutoff and (not day or day < cutoff):
+                                continue
                             text_out = " ".join(text.split())
                             start = max(0, folded.find(terms[0]) - 120)
                             size = 420
-                        else:
+                        locator = f"{key}:{line}:{digest(role + chr(0) + text)}"
+                        if at:
                             text_out, start, size = text, offset if locator == at else 0, 2400
-                        record = dict(host=name, thread=thread, source=relative, line=line,
-                                      at=locator,
-                                      date=row.get("timestamp") or row.get("created_at"),
+                        record = dict(host=name, thread=session, source=relative, line=line,
+                                      at=locator, date=stamp,
                                       role=role, text=text_out[start:start+size],
                                       start=start, characters=len(text_out),
-                                      truncated=start > 0 or len(text_out) > size)
+                                      truncated=start > 0 or len(text_out) > size,
+                                      has_more=start+size < len(text_out))
                         if at:
                             if locator == at:
                                 matches.extend(nearby)
@@ -156,22 +198,27 @@ def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offs
                             nearby.append(record)
                         else:
                             total += 1
-                            matches.append(record)
-                            matches.sort(key=lambda m: m["date"] or "", reverse=True)
+                            insort(matches, (order, record), key=lambda item: item[0])
                             del matches[offset+limit:]
+                    if not thread or session == thread:
+                        counts[name] += 1
             except Exception as exc:
                 errors.append([relative, type(exc).__name__ + ": " + str(exc)[:140]])
-        if not counts[name] and not at:
+        if not counts[name] and not at and not thread:
             errors.append([name, "no local transcripts opened"])
     if at and not matches:
         errors.append(["locator", "source unavailable or selected message changed"])
-    status = "partial" if skipped or errors else "complete"
+    if thread and not sum(counts.values()):
+        errors.append(["thread", "no matching local transcript opened"])
+    status = "partial" if skipped or truncated or errors else "complete"
     if not sum(counts.values()) or at and not matches:
         status = "unavailable"
     return provider_result("local-conversations", "exchange" if at else "search", status,
-                           scope=dict(files=counts, malformed_rows=skipped, errors=len(errors),
+                           scope=dict(files=counts, malformed_rows=skipped, truncated_rows=truncated,
+                                      errors=len(errors),
+                                      since=since, thread=thread,
                                       matches=total if not at else None, offset=offset,
                                       messages="visible adjacent turns" if at else
                                       "user and assistant" if include_replies else "user"),
                            freshness={"read_at": datetime.now(timezone.utc).isoformat()},
-                           records=matches if at else matches[offset:], errors=errors[:5])
+                           records=matches if at else [r for _, r in matches[offset:]], errors=errors[:5])

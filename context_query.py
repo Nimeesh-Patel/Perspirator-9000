@@ -263,6 +263,27 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
     return result
 
 
+def link_passage(text, number, link):
+    """Keep standalone forward links beside the preceding paragraph on the same side."""
+    lines = text.splitlines()
+    line = lines[number]
+    index = line.index(link)
+    if line.strip() != link:
+        return line[max(0, index-360):index+len(link)+100]
+    end = number
+    while end and (not lines[end-1].strip() or re.fullmatch(
+            r"!?\[\[[^\]]+\]\]", lines[end-1].strip())):
+        end -= 1
+    start = end
+    while start:
+        prior = lines[start-1].strip()
+        if not prior or prior in ("***", "---") or prior.startswith(("#", "~~~", "```")):
+            break
+        start -= 1
+    context = "\n".join(lines[start:end])[-360:]
+    return context + "\n" + link if context else link
+
+
 def revisit(vault, path, *, from_sync=None, limit=10, offset=0):
     """Show the actual passages around a question without inferring dependencies."""
     from obsidian_cli import ObsidianCLI
@@ -318,16 +339,7 @@ def revisit(vault, path, *, from_sync=None, limit=10, offset=0):
                 sources[name] = snapshot(name, exact_path(name, vault, inside=vault))
             text = sources[name]["text"]
             if edge["line"]:
-                lines = text.splitlines()
-                number = edge["line"] - 1
-                line = lines[number]
-                index = line.index(edge["link"])
-                passage = line[max(0, index-360):index+len(edge["link"])+100]
-                if line.strip() == edge["link"] and name in output:
-                    preceding = next((l for l in reversed(lines[:number]) if l.strip()), "")
-                    if preceding and preceding != "---":
-                        passage = preceding[-360:] + "\n" + passage
-                edge["passage"] = passage
+                edge["passage"] = link_passage(text, edge["line"] - 1, edge["link"])
             elif edge["link"] not in (parse_note(text.lstrip("\ufeff"))["frontmatter"] or ""):
                 raise ValueError("metadata link changed")
             records.append(edge)
@@ -367,6 +379,8 @@ def arguments(argv=None):
     select.add_argument("--text", action="append", help="literal phrase, repeat to require all")
     select.add_argument("--at", help="reopen a search result with surrounding visible messages")
     chats.add_argument("--host", choices=STORES)
+    chats.add_argument("--thread", help="search one exact thread ID")
+    chats.add_argument("--since", help="search from YYYY-MM-DD inclusive, computer's local time")
     chats.add_argument("--include-replies", action="store_true", help="also search assistant messages")
     chats.add_argument("--limit", type=int, default=6)
     chats.add_argument("--offset", type=int, default=0,
@@ -402,7 +416,7 @@ def main(argv=None):
             from conversation_query import lookup
             result = lookup(terms=args.text or (), at=args.at, host=args.host,
                             include_replies=args.include_replies, limit=args.limit,
-                            offset=args.offset)
+                            offset=args.offset, thread=args.thread, since=args.since)
             emit_json_utf8(result)
             return int(result["status"] == "unavailable")
         result = nominate(args.vault, texts=args.text, names=args.name, paths=args.path, k=args.k,

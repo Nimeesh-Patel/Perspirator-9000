@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import context_query as cq
+from obsidian_cli import ObsidianCLI
 import neighbour as nb
 
 
@@ -31,6 +32,25 @@ class ContextQueryTests(unittest.TestCase):
 
     def nominate(self, **kwargs):
         return cq.nominate(self.vault, max_bytes=1000000, **kwargs)
+
+    def test_standalone_link_stays_with_its_paragraph(self):
+        text = "Question\n***\nOlder\n\nFirst line\nSecond line\n\n[[A]]\n[[B]]"
+        self.assertEqual(cq.link_passage(text, 8, "[[B]]"), "First line\nSecond line\n[[B]]")
+        for boundary in ("***", "## New topic", "---"):
+            self.assertEqual(cq.link_passage(f"Other\n{boundary}\n\n[[A]]", 3, "[[A]]"), "[[A]]")
+        self.assertEqual(cq.link_passage("See [[A]] here.", 0, "[[A]]"), "See [[A]] here.")
+
+    def test_windows_link_and_history_paths_use_same_identity(self):
+        cli = ObsidianCLI(self.vault)
+        with patch.object(cli, "probe", return_value={"ok": True}), patch.object(cli, "_run") as run:
+            run.return_value = dict(ok=True, data=['=> {"folder/A.md":{"links":[]}}'])
+            self.assertIn("folder/A.md", cli.passage_links(r"folder\A.md"))
+            headers = ["--- folder/A.md (Sync #2, yesterday)", "+++ folder/A.md (current)"]
+            run.return_value = dict(ok=True, data=headers, error=None)
+            self.assertEqual(cli.sync_diff(r"folder\A.md", 2), "\n".join(headers))
+            self.assertIn("path=folder/A.md", run.call_args.args[0])
+            with self.assertRaises(ValueError):
+                cli.sync_diff("folder/B.md", 2)
 
     @patch("obsidian_cli.ObsidianCLI")
     def test_revisit_distinguishes_passage_parent_and_objection(self, cli):
