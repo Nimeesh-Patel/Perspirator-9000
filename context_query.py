@@ -284,7 +284,25 @@ def link_passage(text, number, link):
     return context + "\n" + link if context else link
 
 
-def revisit(vault, path, *, from_sync=None, limit=10, offset=0):
+def selected_passage(text, quote, line):
+    """Verify an editor selection, never relocate an outdated request by similarity."""
+    if line is None and quote is None:
+        return None
+    if not quote or not quote.strip() or line is None or line < 1:
+        raise ValueError("provide a nonempty --quote and its 1-based --line together")
+    lines = text.lstrip("\ufeff").replace("\r\n", "\n").split("\n")
+    quote = quote.replace("\r\n", "\n")
+    end = line + quote.count("\n")
+    block = "\n".join(lines[line-1:end])
+    start = block.find(quote)
+    if start < 0 or block.find(quote, start+1) >= 0:
+        raise ValueError("passage changed or ambiguous on that line; reopen the source and select again")
+    return dict(line=line, end_line=end, quote=quote,
+                before="\n".join(lines[max(0, line-4):line-1]+[block[:start]])[-480:],
+                after="\n".join([block[start+len(quote):]]+lines[end:end+3])[:480])
+
+
+def revisit(vault, path, *, from_sync=None, limit=10, offset=0, line=None, quote=None):
     """Show the actual passages around a question without inferring dependencies."""
     from obsidian_cli import ObsidianCLI
 
@@ -294,6 +312,7 @@ def revisit(vault, path, *, from_sync=None, limit=10, offset=0):
     seed = markdown_path(path)
     client = ObsidianCLI(vault, timeout=15)
     original = snapshot(seed, exact_path(seed, vault, inside=vault))
+    focus = selected_passage(original["text"], quote, line)
     graph = client.passage_links(seed)
     errors, edges = [], []
     output = set()
@@ -331,6 +350,10 @@ def revisit(vault, path, *, from_sync=None, limit=10, offset=0):
     edges.sort(key=lambda e: (not e["objection"], not e["outputs"],
                               e["source"].startswith("memory/"), e["field"] != "body",
                               e["source"], e["line"] or 0))
+    if focus:
+        # Keep objections discoverable even when the selection itself contains no links.
+        edges.sort(key=lambda e: not (e["source"] == seed and e["line"]
+                                       and line <= e["line"] <= focus["end_line"]))
     sources, records = {seed: original}, []
     for edge in edges[offset:offset + limit]:
         name = edge["source"]
@@ -361,7 +384,8 @@ def revisit(vault, path, *, from_sync=None, limit=10, offset=0):
                                   "next_offset": offset+limit if offset+limit < len(edges) else None,
                                   "errors": len(errors), "from_sync": from_sync},
                            freshness={"source_sha256": {p: s["sha256"] for p, s in sources.items()}},
-                           records=records, errors=errors[:5], sync_diff=diff)
+                           records=records, errors=errors[:5], sync_diff=diff,
+                           **({"focus": focus} if focus else {}))
 
 
 def arguments(argv=None):
@@ -370,6 +394,8 @@ def arguments(argv=None):
     again = sub.add_parser("revisit", help="inspect draft passages, objections and a Sync revision")
     add_vault_argument(again)
     again.add_argument("--path", required=True, help="exact vault-relative Markdown file")
+    again.add_argument("--line", type=int, help="first line of the selection, starting at 1")
+    again.add_argument("--quote", help="literal passage on --line, including any following lines")
     again.add_argument("--from-sync", type=int, help="compare this numbered Sync version with current")
     again.add_argument("--limit", type=int, default=10)
     again.add_argument("--offset", type=int, default=0)
@@ -410,7 +436,7 @@ def main(argv=None):
     try:
         if args.command == "revisit":
             emit_json_utf8(revisit(args.vault, args.path, from_sync=args.from_sync,
-                                   limit=args.limit, offset=args.offset))
+                                   limit=args.limit, offset=args.offset, line=args.line, quote=args.quote))
             return 0
         if args.command == "chats":
             from conversation_query import lookup
