@@ -60,7 +60,6 @@ Two on-demand reads share that entry point. Neither needs the embedding model.
 python context_query.py chats --text "distinctive phrase"
 python context_query.py chats --at "<locator from a result>"
 python context_query.py revisit --vault "/path/to/vault" --path "Draft.md"
-python context_query.py revisit --vault "/path/to/vault" --path "Draft.md" --line 7 --quote "A claim"
 python context_query.py revisit --vault "/path/to/vault" --path "Question.md" --from-sync 3
 ```
 
@@ -77,16 +76,11 @@ Surrounding messages follow log order and can include quotations or branches.
 Read coverage and truncation before using a passage. Results may be private.
 There is no persistent index, network service or export of transcripts.
 
-An optional editor handoff provides the vault-relative path, first line and
-literal quote as data. Pass the latter two together. A mismatch or repeated
-match on the specified line stops the lookup. The returned `focus` includes
-nearby text even for an unlinked paragraph. Links on selected lines come first.
-For multiline or shell-sensitive text, use Python's `revisit(..., line=..., quote=...)`
-with parsed values rather than interpolating note text into a shell command.
-
 `revisit` uses the running Obsidian desktop app to locate link passages and
 explicit objections. It also follows criticisms on linked questions and
-children that name an Output in `up`. For a comparison, choose the numbered
+children that name an Output in `up`. When `passage_truncated` is true, reopen
+the source at the given line for the rest of the excerpt.
+For a comparison, choose the numbered
 version from Obsidian's current Sync history for that path. Version numbers
 can move. Check the date in the returned header. Use `--offset` to continue
 a page. The results describe references and text changes. The vault's

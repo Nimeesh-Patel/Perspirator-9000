@@ -35,25 +35,19 @@ class ContextQueryTests(unittest.TestCase):
 
     def test_standalone_link_stays_with_its_paragraph(self):
         text = "Question\n***\nOlder\n\nFirst line\nSecond line\n\n[[A]]\n[[B]]"
-        self.assertEqual(cq.link_passage(text, 8, "[[B]]"), "First line\nSecond line\n[[B]]")
+        self.assertEqual(cq.link_passage(text, 8, "[[B]]"), ("First line\nSecond line\n[[B]]", False))
         for boundary in ("***", "## New topic", "---"):
-            self.assertEqual(cq.link_passage(f"Other\n{boundary}\n\n[[A]]", 3, "[[A]]"), "[[A]]")
-        self.assertEqual(cq.link_passage("See [[A]] here.", 0, "[[A]]"), "See [[A]] here.")
+            self.assertEqual(cq.link_passage(f"Other\n{boundary}\n\n[[A]]", 3, "[[A]]"), ("[[A]]", False))
+        self.assertEqual(cq.link_passage("a"*361 + "\n[[A]]", 1, "[[A]]"), ("a"*360 + "\n[[A]]", True))
 
-    @patch("obsidian_cli.ObsidianCLI")
-    def test_revisit_checks_the_passage_even_without_links(self, cli):
-        cli.return_value.passage_links.return_value = {"Essay.md": {"links": []}}
-        self.write("Essay.md", "\ufeffFirst\r\nA claim\r\ncontinues here.\r\nLast")
-        result = cq.revisit(self.vault, "Essay.md", line=2, quote="claim\ncontinues")
-        self.assertEqual(result["focus"], dict(line=2, end_line=3, quote="claim\ncontinues",
-                                               before="First\nA ", after=" here.\nLast"))
-        self.assertEqual(result["records"], [])
-        self.write("Essay.md", "Inserted\nFirst\nA claim\ncontinues here.")
-        with self.assertRaisesRegex(ValueError, "changed"):
-            cq.revisit(self.vault, "Essay.md", line=2, quote="claim\ncontinues")
-        for line, quote in [(1, "aa"), (2, "abc"), (0, "a"), (None, "a"), (1, None), (1, " ")]:
-            with self.assertRaises(ValueError):
-                cq.selected_passage("aaa", quote, line)
+    def test_inline_passage_borrows_unused_space_without_losing_the_link(self):
+        for before, after in ((0, 460), (400, 60), (50, 150), (500, 500), (461, 0), (0, 461)):
+            line = "a"*before + "[[A]]" + "b"*after
+            excerpt, clipped = cq.link_passage(line, 0, "[[A]]")
+            self.assertIn("[[A]]", excerpt)
+            self.assertIn(excerpt, line)
+            self.assertEqual(len(excerpt), min(len(line), 465))
+            self.assertEqual(clipped, before + after > 460)
 
     def test_windows_link_and_history_paths_use_same_identity(self):
         cli = ObsidianCLI(self.vault)
@@ -83,11 +77,12 @@ class ContextQueryTests(unittest.TestCase):
         self.assertEqual(first["sync_diff"], "older version")
         rest = cq.revisit(self.vault, "Essay.md", offset=first["scope"]["next_offset"])
         self.assertEqual(rest["records"][0]["passage"], "Claim here.\n[[One]]")
+        self.assertNotIn("passage_truncated", rest["records"][0])
         self.assertEqual(rest["records"][1]["field"], "up")
         self.assertEqual(rest["status"], "complete")
-        focused = cq.revisit(self.vault, "Essay.md", line=6, quote="[[One]]")
-        self.assertEqual(focused["records"][0]["target"], "One.md")
-        self.assertTrue(focused["records"][1]["objection"])
+        self.write("Essay.md", "---\ncollection: Output\n---\n" + "x"*500 + "\n\n[[One]]")
+        clipped = cq.revisit(self.vault, "Essay.md", offset=1)
+        self.assertTrue(clipped["records"][0]["passage_truncated"])
         self.write("Essay.md", "changed")
         cli.return_value.sync_diff.side_effect = ValueError("unavailable version")
         result = cq.revisit(self.vault, "Essay.md", from_sync=9)
