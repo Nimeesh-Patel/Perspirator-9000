@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build bounded, host-neutral role packets and inspect their structural identity.
+"""Refresh active instructions and build or check host-neutral role packets.
 
 Role meaning and authority remain in active vault Markdown. This tool starts no
 workers, makes no semantic review judgment, and grants no permission to write.
@@ -14,12 +14,13 @@ from pathlib import Path
 
 from adapters import add_vault_argument
 from contracts import (SOURCE_COMPLETENESS, canonical, digest, emit_json_utf8, exact_path,
-                       freshness, json_text, reparse, snapshot)
+                       freshness, json_text, relative_name, reparse, snapshot)
 from note_chunks import frontmatter_fields, section, unfenced_lines
 
 
 ROLE_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 RUNTIME = "memory/perspirator/Perspirator.md"
+BOOTSTRAP = "memory/perspirator/Bootstrap.md"
 DELEGATION = "memory/perspirator/Role Delegation.md"
 VERSION = 1
 
@@ -34,6 +35,28 @@ def active(text, label):
     if fields.get("status") != "active":
         raise ValueError(f"{label} must have status: active")
     return fields
+
+
+def refresh(vault, inputs):
+    """Read active instructions, omitting only text the caller still holds."""
+    vault = Path(vault).expanduser().resolve(strict=True)
+    revisions = {}
+    for spec in inputs:
+        name, _, seen = spec.partition("=")
+        name = relative_name(name)
+        if not re.fullmatch(r"memory/(perspirator|policies)/[^/:=]+\.md", name):
+            raise ValueError(f"expected an instruction path: {name}")
+        if name in revisions:
+            raise ValueError(f"duplicate instruction: {name}")
+        revisions[name] = seen
+    result = {}
+    for name, seen in {BOOTSTRAP: "", RUNTIME: "", **revisions}.items():
+        item = snapshot(name, exact_path(name, vault, inside=vault))
+        active(item["text"], name)
+        result[name] = {"sha256": item["sha256"]}
+        if seen != item["sha256"]:
+            result[name]["text"] = item["text"]
+    return result
 
 
 def role_metadata(item, vault):
@@ -319,6 +342,10 @@ def check_packet(packet_file, response_file=None):
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    load = sub.add_parser("refresh", help="read Bootstrap, runtime and selected instructions")
+    add_vault_argument(load)
+    load.add_argument("inputs", nargs="*", metavar="PATH[=SHA256]",
+                      help="vault-relative path, optionally with the revision still in context")
     listing = sub.add_parser("list", help="list active Markdown-marked roles")
     add_vault_argument(listing)
     packet = sub.add_parser("packet", help="create complete bounded packet.json and packet.md")
@@ -337,7 +364,9 @@ def arguments(argv=None):
 def main(argv=None):
     args = arguments(argv)
     try:
-        if args.command == "list":
+        if args.command == "refresh":
+            result = refresh(args.vault, args.inputs)
+        elif args.command == "list":
             result = {"roles": list_roles(args.vault)}
         elif args.command == "packet":
             packet = build_packet(args.vault, args.role, args.request, args.out, args.max_bytes)

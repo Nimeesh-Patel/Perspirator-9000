@@ -274,24 +274,39 @@ def reading_list(result):
 
 
 def link_passage(text, number, link):
-    """Return the linked excerpt and whether its line or preceding paragraph was cut."""
+    """Keep wrapped prose together within the excerpt budget."""
     lines = text.splitlines()
     line = lines[number]
     index = line.index(link)
+
+    def prose(i, *, wrapped=False):
+        s = lines[i].strip()
+        if not s or s in ("***", "---") or s.startswith(("#", "~~~", "```")):
+            return False
+        return not wrapped or not re.match(r"(?:[-*+>]|\d+[.)])\s|!?\[\[[^\]]+\]\]$", s)
+
     if line.strip() != link:
-        # Spend unused space on the other side so a short line stays intact.
+        # Preserve the original line excerpt. Only spend spare room on wrapped prose.
         width = 360 + len(link) + 100
-        left = max(0, min(index - 360, len(line) - width))
-        return line[left:left + width], len(line) > width
+        if len(line) > width:
+            left = max(0, min(index - 360, len(line) - width))
+            return line[left:left + width], True
+        start, end = number, number + 1
+        if prose(number, wrapped=True):
+            while start and prose(start - 1, wrapped=True):
+                start -= 1
+            while end < len(lines) and prose(end, wrapped=True):
+                end += 1
+        prefix = sum(len(s) + 1 for s in lines[start:number])
+        paragraph = "\n".join(lines[start:end])
+        left = max(0, min(prefix, len(paragraph) - width))
+        return paragraph[left:left + width], len(paragraph) > width
     end = number
     while end and (not lines[end-1].strip() or re.fullmatch(
             r"!?\[\[[^\]]+\]\]", lines[end-1].strip())):
         end -= 1
     start = end
-    while start:
-        prior = lines[start-1].strip()
-        if not prior or prior in ("***", "---") or prior.startswith(("#", "~~~", "```")):
-            break
+    while start and prose(start - 1):
         start -= 1
     context = "\n".join(lines[start:end])
     return (context[-360:] + "\n" + link if context else link), len(context) > 360

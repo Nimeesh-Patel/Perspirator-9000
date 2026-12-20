@@ -78,6 +78,25 @@ class RoleHarnessTests(unittest.TestCase):
         (self.output / "packet.json").write_bytes(rh.canonical(packet) + b"\n")
         (self.output / "packet.md").write_bytes(rh.markdown(packet))
 
+    def test_refresh_only_omits_unchanged_instructions_still_held(self):
+        self.write(self.vault / rh.BOOTSTRAP, "---\nstatus: active\n---\nStart here.")
+        policy = "memory/policies/Chosen.md"
+        first = rh.refresh(self.vault, [policy])
+        self.assertEqual(list(first), [rh.BOOTSTRAP, rh.RUNTIME, policy])
+        seen = [f"{path}={item['sha256']}" for path, item in first.items()]
+        self.assertFalse(any("text" in item for item in rh.refresh(self.vault, seen).values()))
+        self.write(self.policy, first[policy]["text"] + "A correction.")
+        revised = rh.refresh(self.vault, seen)
+        self.assertEqual([k for k in revised if "text" in revised[k]], [policy])
+        self.assertEqual(revised[policy]["text"], self.policy.read_text(encoding="utf-8"))
+        self.assertEqual(rh.refresh(self.vault, [policy]), {**first, policy: revised[policy]})
+        self.write(self.policy, "---\nstatus: retired\n---")
+        with self.assertRaisesRegex(ValueError, "active"):
+            rh.refresh(self.vault, seen)
+        for bad in [seen * 2, ["../draft.md"], ["memory/Thales/X.md"], ["memory/policies/Gone.md"]]:
+            with self.subTest(bad=bad), self.assertRaises((ValueError, OSError)):
+                rh.refresh(self.vault, bad)
+
     def test_discovery_has_current_identity_and_rejects_duplicate_or_malformed_roles(self):
         roles = rh.list_roles(self.vault)
         self.assertEqual([item["id"] for item in roles], ["critic"])

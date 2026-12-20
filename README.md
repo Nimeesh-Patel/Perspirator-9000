@@ -48,7 +48,11 @@ bounded native providers.
 `thales_index.py` lists live Thales note paths within a fixed output budget.
 Its optional `--audit` and `--json` modes expose note details and partial
 reads. Resolve incoming links through Obsidian for structural edits.
-`role_harness.py` discovers roles and prepares exact, bounded handoffs;
+`role_harness.py refresh --vault "/path/to/vault"` reads the active Bootstrap
+and runtime. Append selected instruction paths, optionally as
+`memory/policies/Recall.md=<sha256>`. Matching revisions return the hash alone.
+The caller holds the text. No session state is stored.
+The same tool discovers roles and prepares exact, bounded handoffs.
 `context_query.py nominate` checks names, aliases and source revisions.
 Read known paths directly in Obsidian. For discovery try
 

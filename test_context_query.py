@@ -40,6 +40,21 @@ class ContextQueryTests(unittest.TestCase):
             self.assertEqual(cq.link_passage(f"Other\n{boundary}\n\n[[A]]", 3, "[[A]]"), ("[[A]]", False))
         self.assertEqual(cq.link_passage("a"*361 + "\n[[A]]", 1, "[[A]]"), ("a"*360 + "\n[[A]]", True))
 
+    def test_wrapped_passage_keeps_the_argument_on_its_own_side(self):
+        body = "An attempt to solve\n[[A]] failed because\n[[B]] assumed the answer."
+        text = "Question\n***\n" + body + "\n\nAnother claim."
+        self.assertEqual(cq.link_passage(text, 3, "[[A]]"), (body, False))
+        self.assertEqual(cq.link_passage("- x\n- [[A]]\n- y", 1, "[[A]]"), ("- [[A]]", False))
+        self.assertEqual(cq.link_passage("- x\n\n[[A]]", 2, "[[A]]"), ("- x\n[[A]]", False))
+        text = "[[A]] " + "x"*500 + "\nOriginal [[A]]\ncontinues."
+        excerpt, clipped = cq.link_passage(text, 1, "[[A]]")
+        self.assertTrue(clipped)
+        self.assertTrue(excerpt.endswith("Original [[A]]\ncontinues."))
+        line = "[[A]] " + "x"*400
+        excerpt, clipped = cq.link_passage("a"*500 + "\n" + line + "\nmore", 1, "[[A]]")
+        self.assertTrue(clipped)
+        self.assertIn(line, excerpt)
+
     def test_inline_passage_borrows_unused_space_without_losing_the_link(self):
         for before, after in ((0, 460), (400, 60), (50, 150), (500, 500), (461, 0), (0, 461)):
             line = "a"*before + "[[A]]" + "b"*after
