@@ -18,7 +18,8 @@ runtime, policies, and working explanations.
 | Host discovery | installed adapter generated from `SKILL.md` |
 | Run loading and scope selection | `<vault>/memory/perspirator/Bootstrap.md` |
 | On-demand mechanism routes | `<vault>/memory/perspirator/Tool Routes.md` |
-| Explanatory method and Theory of LLMs | `<vault>/memory/perspirator/Perspirator.md` |
+| Theory of LLMs and division of work | `<vault>/memory/perspirator/Perspirator.md` |
+| Research arguments and retrieval decisions | `<vault>/memory/policies/Epistemic Policy.md` and `Recall.md` |
 | Pre-delivery draft criticism | `<vault>/memory/perspirator/Error Correction role.md` |
 | Selective role execution and parallel delegation | `<vault>/memory/perspirator/Role Delegation.md` |
 | Institutional correction from supplied knowledge | `<vault>/memory/perspirator/Optimism role.md` |
@@ -48,11 +49,18 @@ bounded native providers.
 Its optional `--audit` and `--json` modes expose note details and partial
 reads. Resolve incoming links through Obsidian for structural edits.
 `role_harness.py` discovers roles and prepares exact, bounded handoffs;
-`context_query.py nominate` distinguishes a name or alias (`--name`) from
-an exact Markdown path (`--path`). Use Obsidian directly for native search
-and pass selected paths to Perspirator for source checks. Optional question
-facets (`--text`) rank neighbours and ambiguous name candidates against the
-same index. Only verified indexed revisions supply scores or excerpts.
+`context_query.py nominate` checks names, aliases and source revisions.
+Read known paths directly in Obsidian. For discovery try
+
+```bash
+python context_query.py nominate --vault "/path/to/vault" --brief --max-bytes 4096 --name "Example"
+```
+
+Repeat `--text` for distinct questions in one ranking batch. The brief view
+groups paths by question and keeps name ambiguity, scope and errors. Open
+the originals before using them. Omit `--brief` for full manifests with
+hashes, previews or graph context. `--path` checks an exact Markdown path.
+Both views check revisions and refuse oversized output without truncating.
 
 Two on-demand reads share that entry point. Neither needs the embedding model.
 
@@ -170,7 +178,7 @@ the shared checkout.
   handoff snapshots and response identity/freshness checks;
 - [context_query.py](context_query.py) — task-derived, identity-labelled vault
   nominations using the shared batch rankers and original source readback;
-- [contracts.py](contracts.py) — shared minimal provider/source boundaries; and
+- [contracts.py](contracts.py) — shared provider contracts, local source identity and revision checks
 - each tool's `--help` plus its tests — canonical executable interface.
 
 For current behaviour, begin with the configured vault's `Bootstrap.md`, not

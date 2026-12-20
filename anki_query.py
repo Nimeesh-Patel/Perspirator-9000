@@ -38,10 +38,9 @@ from urllib.parse import parse_qs, quote, quote_plus, urlsplit
 import urllib.request
 
 from adapters import add_vault_argument
-from context_query import relative_name
-from contracts import emit_json_utf8, validate_provider_result
+from contracts import (emit_json_utf8, exact_path, json_text, relative_name, reparse,
+                       snapshot as file_snapshot, validate_provider_result)
 from note_chunks import frontmatter_fields
-from role_harness import exact_path, json_text, reparse, snapshot as file_snapshot
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:8765"
 

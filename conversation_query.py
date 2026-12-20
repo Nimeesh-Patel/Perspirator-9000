@@ -9,8 +9,7 @@ import json
 from pathlib import Path
 import re
 
-from contracts import provider_result
-from role_harness import reparse
+from contracts import provider_result, reparse
 
 STORES = {
     "claude": (".claude/projects", "*/*.jsonl"),

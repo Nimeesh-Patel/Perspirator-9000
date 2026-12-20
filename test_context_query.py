@@ -117,6 +117,23 @@ class ContextQueryTests(unittest.TestCase):
                 "candidates": [{"note": "One.md", "matched_by": ["name"]},
                                {"note": "nested/Two.md", "matched_by": ["alias"]}]}
 
+    def test_brief_cli_preserves_ambiguity_within_its_own_byte_limit(self):
+        args = ["nominate", "--vault", str(self.vault), "--name", "One",
+                "--brief", "--max-bytes", "960"]
+        with patch.object(ObsidianCLI, "name_candidates", side_effect=self.ambiguous_name), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cq.main(args), 0)
+        raw = output.getvalue()
+        self.assertLessEqual(len(raw.encode()), 960)
+        entry, = json.loads(raw)["named"]
+        self.assertEqual(entry["status"], "ambiguous")
+        self.assertEqual(entry["candidates"], self.ambiguous_name("One")["candidates"])
+        self.assertNotIn("Why one?", raw)
+        with self.assertRaisesRegex(ValueError, "no content was truncated"):
+            cq.nominate(self.vault, paths=["One.md"], brief=True, max_bytes=10)
+        with self.assertRaisesRegex(ValueError, "graph"):
+            self.nominate(brief=True, paths=["One.md"], graph="obsidian")
+
     def test_a_bare_name_nominates_every_note_it_can_mean(self):
         import obsidian_cli
         with patch.object(obsidian_cli.ObsidianCLI, "name_candidates",
@@ -233,10 +250,10 @@ class ContextQueryTests(unittest.TestCase):
         old_hash = hashlib.sha256((self.vault / "One.md").read_bytes()).hexdigest()
         original = cq.note_observation
 
-        def case_variants(vault, value):
+        def case_variants(vault, value, **options):
             if value == "One.md":
                 self.write("One.md", "A newer revision between spellings.\n")
-            return original(vault, "One.md")
+            return original(vault, "One.md", **options)
 
         with patch.object(cq, "note_observation", side_effect=case_variants):
             result = self.nominate(paths=["one.md", "One.md"])
@@ -269,6 +286,10 @@ class ContextQueryTests(unittest.TestCase):
             self.assertTrue(all(item["status"] == "unavailable" for item in facets))
             self.assertTrue(all(item["error"] == str(failure) for item in facets))
             self.assertTrue(all("results" not in item for item in facets))
+            brief = cq.reading_list(result)
+            self.assertEqual(brief["status"], "partial")
+            self.assertEqual([q["status"] for q in brief["records"]], ["unavailable"] * 2)
+            self.assertEqual(brief["errors"], result["errors"])
         with patch.object(nb, "match_batch", side_effect=RuntimeError("implementation defect")):
             with self.assertRaisesRegex(RuntimeError, "implementation defect"):
                 self.nominate(paths=["One.md"], texts=["first"])
@@ -281,10 +302,10 @@ class ContextQueryTests(unittest.TestCase):
         batch = {"header": {"freshness": {}}, "queries": [result], "refresh": None}
         original = cq.note_observation
 
-        def reject_link(vault, value):
+        def reject_link(vault, value, **options):
             if value == "Linked.md":
                 raise ValueError("reparse boundary: Linked.md")
-            return original(vault, value)
+            return original(vault, value, **options)
 
         with patch.object(nb, "match_batch", return_value=batch), \
                 patch.object(cq, "note_observation", side_effect=reject_link):
@@ -316,6 +337,9 @@ class ContextQueryTests(unittest.TestCase):
         self.assertEqual(manifest["channels"]["ranked"][0]["extension"], {"keep": "query"})
         self.assertEqual(len(manifest["records"]), 1)
         self.assertEqual(len(manifest["records"][0]["reasons"]), 3)
+        self.assertEqual(cq.reading_list(manifest)["records"], [
+            {"question": "first criterion", "paths": ["One.md"]},
+            {"question": "second cause", "paths": ["One.md"]}])
         self.assertEqual(manifest["records"][0]["reasons"][1], {"channel": "ranked", "query_index": 1})
         self.assertEqual(manifest["channels"]["ranked"][0]["results"][0]["extension"], hit["extension"])
         self.assertFalse(shared.call_args.kwargs["refresh_index"])
@@ -335,6 +359,9 @@ class ContextQueryTests(unittest.TestCase):
             self.assertEqual(manifest["channels"]["ranked"][0]["candidate_ranking"],
                              [{"note": "One.md", "status": status}])
             self.assertNotIn(b"superseded premise", cq.canonical(manifest))
+            facet, = cq.reading_list(manifest)["records"]
+            self.assertEqual(facet["paths"], [])
+            self.assertEqual(facet["named_order"], [{"note": "One.md", "status": status}])
 
     def test_byte_limit_refuses_complete_output_and_cli_is_create_only(self):
         with self.assertRaisesRegex(ValueError, "no content was truncated"):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Nominate a bounded vault frontier; select full originals with role_harness.
+"""Find vault sources to open in Obsidian for a specific question.
 
 Exact source paths and rankings are evidence, not a current-situation account or
 a decision about relevance. This tool neither runs a worker nor grants writes.
@@ -9,32 +9,18 @@ import argparse
 from datetime import datetime, timezone
 import os
 import re
-from pathlib import Path, PurePosixPath, PureWindowsPath
-import sys
+from pathlib import Path
 from urllib.parse import quote
 
 from adapters import add_vault_argument
-from contracts import emit_json_utf8, provider_result
+from contracts import (canonical, emit_json_utf8, exact_path, freshness, provider_result,
+                       relative_name, reparse, snapshot)
 from note_chunks import frontmatter_fields
 from problem_half import parse_note
-from role_harness import canonical, exact_path, freshness, reparse, snapshot
 
 
 VERSION = 4
 PREVIEW_CHARS = 220
-
-
-def relative_name(value):
-    """Normalize a name or path without inferring which the user supplied."""
-    if not isinstance(value, str) or not value.strip() or "\x00" in value:
-        raise ValueError("named note must be nonempty text")
-    value = value.strip().replace("\\", "/")
-    path = PurePosixPath(value)
-    if (path.is_absolute()
-            or re.match(r"^[A-Za-z]:(?:/|\Z)", value)
-            or ".." in path.parts):
-        raise ValueError(f"named note must stay inside the vault: {value}")
-    return path.as_posix()
 
 
 def markdown_path(value):
@@ -44,33 +30,34 @@ def markdown_path(value):
     return value
 
 
-def note_observation(vault, value):
-    """Read one exact original using the existing role snapshot mechanism."""
+def note_observation(vault, value, *, brief=False):
+    """Read the exact revision behind a preview."""
     value = markdown_path(value)
     path = exact_path(value, vault, inside=vault)
     item = snapshot(value, path)
-    fields = frontmatter_fields(item["text"].removeprefix("\ufeff"))
-    parsed = parse_note(item["text"].removeprefix("\ufeff"))
+    source = {"note": path.relative_to(vault).as_posix(), "path": str(path),
+              "sha256": item["sha256"], "bytes": item["bytes"], "observation_status": "current"}
+    if brief:
+        return source
+    text = item["text"].removeprefix("\ufeff")
+    parsed = parse_note(text)
     is_problem = parsed["has_separator"]
     preview_text = parsed["problem"] if is_problem else parsed["body"]
     # A marked excerpt supports nomination only; original sources are retained
     # as exact paths for the existing complete role packet, never this preview.
     preview_text = preview_text or ""
     preview = preview_text[:PREVIEW_CHARS]
-    source = {
-        "note": path.relative_to(vault).as_posix(), "path": str(path),
-        "sha256": item["sha256"], "bytes": item["bytes"],
+    return {
+        **source,
         "locator": ("obsidian://open?vault=" + quote(vault.name, safe="")
-                    + "&file=" + quote(path.relative_to(vault).as_posix(), safe="")),
-        "observation_status": "current",
-        "declared": fields,
+                    + "&file=" + quote(source["note"], safe="")),
+        "declared": frontmatter_fields(text),
         "preview": {"text": preview, "characters": len(preview),
                     "total_characters": len(preview_text),
                     "truncated": len(preview_text) > PREVIEW_CHARS,
                     "side": "problem" if is_problem else "body",
                     "conjecture_omitted": is_problem},
     }
-    return source
 
 
 def verify_ranking(facet, observations, records, revisions):
@@ -102,7 +89,7 @@ def verify_ranking(facet, observations, records, revisions):
 
 
 def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=None,
-             rank="both", refresh_index=True, max_bytes):
+             rank="both", refresh_index=True, max_bytes, brief=False):
     """Return bounded nominations, preserving independent supplied facets.
 
     Only text facets load the neighbour index and embedding model.
@@ -111,6 +98,8 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
         raise ValueError("max-bytes must be positive")
     if k <= 0:
         raise ValueError("k must be positive")
+    if brief and graph != "none":
+        raise ValueError("omit --brief to include graph context")
     if rank not in ("both", "embedding", "lexical"):
         raise ValueError("unknown ranker selection")
     if graph not in ("configured", "obsidian", "filesystem", "none"):
@@ -137,7 +126,7 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
         if value in observations:
             return observations[value]
         try:
-            source = note_observation(vault, value)
+            source = note_observation(vault, value, brief=brief)
         except (OSError, ValueError) as exc:
             error = {"note": value, "status": "unavailable", "error": str(exc)}
             errors.append(error)
@@ -233,7 +222,7 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
     limits = [
         "Nominations do not establish relevance, current priorities, or exhaustive coverage.",
         "Source identity is SHA-256 of the raw file. Declared fields are top-level text; authorship and adoption are not interpreted.",
-        "Previews normalize newlines and omit frontmatter; give selected original paths to role_harness packet.",
+        "Previews normalize newlines and omit frontmatter; open originals before interpretation.",
         "Ranked excerpts and scores require the indexed revision to match the source read.",
     ]
     if any((entry.get("provider_status") or entry["status"]) == "ambiguous" for entry in named_channel):
@@ -257,10 +246,31 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
         records=list(candidates.values()), errors=errors,
         version=VERSION, channels={"named": named_channel, "ranked": ranked},
         index_refresh=refresh, byte_limit=max_bytes)
+    if brief:
+        result = reading_list(result)
     encoded = canonical(result) + b"\n"
     if len(encoded) > max_bytes:
         raise ValueError(f"complete nomination manifest exceeds max-bytes ({len(encoded)} > {max_bytes}); no content was truncated")
     return result
+
+
+def reading_list(result):
+    """Project verified channels only. Raw nomination reasons can include stale hits."""
+    scope, fresh = result["scope"], result["freshness"]
+    facets = []
+    for query in result["channels"]["ranked"]:
+        entry = {"question": query["text"], "paths": [h["note"] for h in query.get("results", [])]}
+        if "status" in query:
+            entry["status"] = query["status"]
+        if "candidate_ranking" in query:
+            entry["named_order"] = query["candidate_ranking"]
+        facets.append(entry)
+    return provider_result(result["provider"], "reading-list", result["status"],
+                           scope={"vault": scope["vault"], **scope["ambient"]},
+                           freshness={"observed_at": fresh["observed_at"],
+                                      "index": (fresh["index"] or {}).get("freshness")},
+                           records=facets, named=result["channels"]["named"],
+                           errors=result["errors"])
 
 
 def link_passage(text, number, link):
@@ -405,6 +415,8 @@ def arguments(argv=None):
                          help="scope for ranked text facets")
     command.add_argument("--rank", choices=("both", "embedding", "lexical"), default="both")
     command.add_argument("--no-refresh", action="store_true")
+    command.add_argument("--brief", action="store_true",
+                         help="paths grouped by question, plus all name matches and errors")
     command.add_argument("--max-bytes", type=int, required=True)
     command.add_argument("--out", help="new manifest file; existing files are never replaced")
     return parser.parse_args(argv)
@@ -426,7 +438,8 @@ def main(argv=None):
             return int(result["status"] == "unavailable")
         result = nominate(args.vault, texts=args.text, names=args.name, paths=args.path, k=args.k,
                           graph=args.graph, corpus=args.corpus, rank=args.rank,
-                          refresh_index=not args.no_refresh, max_bytes=args.max_bytes)
+                          refresh_index=not args.no_refresh, max_bytes=args.max_bytes,
+                          brief=args.brief)
         if args.out:
             output = Path(os.path.abspath(Path(args.out).expanduser()))
             for candidate in (output, *output.parents):
@@ -436,14 +449,7 @@ def main(argv=None):
             with output.open("xb") as stream:
                 stream.write(canonical(result) + b"\n")
         else:
-            # Emit the identical compact UTF-8 representation whose byte limit
-            # was checked, rather than a larger pretty-printed substitute.
-            encoded = canonical(result) + b"\n"
-            binary = getattr(sys.stdout, "buffer", None)
-            if binary is not None:
-                binary.write(encoded)
-            else:
-                sys.stdout.write(encoded.decode("utf-8"))
+            emit_json_utf8(result, compact=True)
         return 0
     except (OSError, ValueError) as exc:
         emit_json_utf8({"status": "unavailable", "error": str(exc)})

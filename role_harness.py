@@ -6,17 +6,15 @@ workers, makes no semantic review judgment, and grants no permission to write.
 """
 
 import argparse
-import hashlib
 import json
-import math
 import os
 import re
-import stat
 import sys
 from pathlib import Path
 
 from adapters import add_vault_argument
-from contracts import SOURCE_COMPLETENESS, emit_json_utf8
+from contracts import (SOURCE_COMPLETENESS, canonical, digest, emit_json_utf8, exact_path,
+                       freshness, json_text, reparse, snapshot)
 from note_chunks import frontmatter_fields, section, unfenced_lines
 
 
@@ -24,86 +22,6 @@ ROLE_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 RUNTIME = "memory/perspirator/Perspirator.md"
 DELEGATION = "memory/perspirator/Role Delegation.md"
 VERSION = 1
-
-
-def canonical(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True,
-                      separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-
-def digest(raw):
-    return hashlib.sha256(raw).hexdigest()
-
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
-def finite_json_float(value):
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"non-finite JSON number: {value}")
-    return number
-
-
-def json_text(text):
-    try:
-        return json.loads(text.removeprefix("\ufeff"), object_pairs_hook=unique_object,
-                          parse_float=finite_json_float, parse_constant=finite_json_float)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"invalid JSON: {exc}") from exc
-
-
-def reparse(path):
-    info = path.lstat()
-    return path.is_symlink() or bool(getattr(info, "st_file_attributes", 0)
-                                    & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
-
-
-def exact_path(value, base, *, inside=None):
-    if not isinstance(value, str) or not value.strip() or "\x00" in value:
-        raise ValueError("file path must be nonempty text")
-    supplied = Path(value).expanduser()
-    # Explicit external paths are supported. Relative paths cannot escape their
-    # declared base, including through a link/junction.
-    if ".." in supplied.parts:
-        raise ValueError(f"parent traversal in file path: {value}")
-    lexical = Path(os.path.abspath(supplied if supplied.is_absolute() else base / supplied))
-    for candidate in (lexical, *lexical.parents):
-        if candidate.exists() and reparse(candidate):
-            raise ValueError(f"reparse boundary: {candidate}")
-    resolved = lexical.resolve(strict=True)
-    boundary = inside if inside is not None else (base if not supplied.is_absolute() else None)
-    if boundary is not None and not resolved.is_relative_to(boundary):
-        raise ValueError(f"file escapes declared root: {value}")
-    if not resolved.is_file():
-        raise ValueError(f"input is not a regular file: {resolved}")
-    return resolved
-
-
-def snapshot(identity, path, max_bytes=None):
-    before = path.stat()
-    if max_bytes is not None and before.st_size > max_bytes:
-        raise ValueError(f"input exceeds max-bytes without truncation: {path}")
-    with path.open("rb") as stream:
-        raw = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
-    if max_bytes is not None and len(raw) > max_bytes:
-        raise ValueError(f"input exceeds max-bytes without truncation: {path}")
-    after = path.stat()
-    if ((before.st_size, before.st_mtime_ns, before.st_ino)
-            != (after.st_size, after.st_mtime_ns, after.st_ino)):
-        raise ValueError(f"input changed while reading: {path}")
-    try:
-        text = raw.decode("utf-8", errors="strict")
-    except UnicodeError as exc:
-        raise ValueError(f"input is not valid UTF-8: {path}") from exc
-    return {"id": identity, "path": str(path), "sha256": digest(raw),
-            "bytes": len(raw), "text": text}
 
 
 def required_text(value, name):
@@ -230,28 +148,6 @@ def markdown(packet):
                        f"Path: {item['path']}\nSHA-256: {item['sha256']}\nBytes: {item['bytes']}",
                        f"{fence}\n{item['text']}\n{fence}"])
     return ("\n\n".join(pieces) + "\n").encode("utf-8")
-
-
-def freshness(artifacts):
-    observations = []
-    for item in artifacts:
-        try:
-            path = exact_path(item["path"], Path(item["path"]).parent)
-            before = path.stat()
-            current = hashlib.sha256()
-            with path.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    current.update(chunk)
-            after = path.stat()
-            if ((before.st_size, before.st_mtime_ns, before.st_ino)
-                    != (after.st_size, after.st_mtime_ns, after.st_ino)):
-                raise ValueError(f"input changed while checking: {path}")
-            status = "current" if current.hexdigest() == item["sha256"] else "changed"
-        except (OSError, ValueError) as exc:
-            observations.append({"id": item["id"], "status": "unavailable", "error": str(exc)})
-        else:
-            observations.append({"id": item["id"], "status": status})
-    return observations
 
 
 def build_packet(vault, role_id, request_file, output, max_bytes):
