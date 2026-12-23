@@ -13,9 +13,9 @@ Structural tools: `{{TOOLS_DIR}}`
 
 Start each invocation with
 `python '{{TOOLS_DIR}}/role_harness.py' refresh --vault '{{VAULT_PATH}}'`.
-Include selected instructions on follow-ups. Pass `path=sha256` only
-for complete text still in context for this problem. Read all changes
-and follow the current Bootstrap and runtime.
+Follow Bootstrap and the runtime. For additional instructions in the
+same invocation use `refresh --only` with their paths. Reuse `path=sha256`
+only for full text still in context for this problem. Read all changes.
 
 Without the tool, reopen `{{VAULT_PATH}}/memory/perspirator/Bootstrap.md`
 and follow it. Stop dependent work and report any required path you

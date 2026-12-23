@@ -76,13 +76,15 @@ class RoleHarnessTests(unittest.TestCase):
         if recompute:
             packet["packet_id"] = rh.digest(rh.canonical(rh.packet_body(packet)))
         (self.output / "packet.json").write_bytes(rh.canonical(packet) + b"\n")
-        (self.output / "packet.md").write_bytes(rh.markdown(packet))
 
     def test_refresh_only_omits_unchanged_instructions_still_held(self):
         self.write(self.vault / rh.BOOTSTRAP, "---\nstatus: active\n---\nStart here.")
         policy = "memory/policies/Chosen.md"
         first = rh.refresh(self.vault, [policy])
         self.assertEqual(list(first), [rh.BOOTSTRAP, rh.RUNTIME, policy])
+        self.assertEqual(rh.refresh(self.vault, [policy], only=True), {policy: first[policy]})
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            rh.refresh(self.vault, [], only=True)
         seen = [f"{path}={item['sha256']}" for path, item in first.items()]
         self.assertFalse(any("text" in item for item in rh.refresh(self.vault, seen).values()))
         self.write(self.policy, first[policy]["text"] + "A correction.")
@@ -194,13 +196,18 @@ class RoleHarnessTests(unittest.TestCase):
 
     def test_byte_limit_is_exact_and_no_failed_or_existing_output_is_overwritten(self):
         packet = self.build()
-        size = max(len(rh.canonical(packet)) + 1, len(rh.markdown(packet)))
+        size = len(rh.canonical(packet)) + 1
         # Changing the caller limit changes a few encoded digits, so establish
         # the exact final size at this boundary before rebuilding.
         packet["byte_limit"] = size
         packet["packet_id"] = rh.digest(rh.canonical(rh.packet_body(packet)))
-        exact = max(len(rh.canonical(packet)) + 1, len(rh.markdown(packet)))
-        self.build(exact, self.base / "exact")
+        exact = len(rh.canonical(packet)) + 1
+        path = self.base / "exact" / "packet.json"
+        self.build(exact, path.parent)
+        self.assertTrue(rh.check_packet(path)["current"])
+        path.write_bytes(path.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "byte limit"):
+            rh.check_packet(path)
         with self.assertRaisesRegex(ValueError, "exceeds"):
             self.build(exact - 1, self.base / "too-small")
         self.assertFalse((self.base / "too-small").exists())
@@ -270,7 +277,7 @@ class RoleHarnessTests(unittest.TestCase):
                 self.build()
         self.assertFalse(self.output.exists())
 
-    def test_markdown_is_bound_to_json_and_cli_smoke_and_stale_exit(self):
+    def test_cli_writes_one_packet_and_detects_stale_inputs(self):
         script = Path(rh.__file__)
         listed = subprocess.run([sys.executable, str(script), "list", "--vault", str(self.vault)],
                                 capture_output=True, encoding="utf-8")
@@ -281,14 +288,12 @@ class RoleHarnessTests(unittest.TestCase):
                                "--out", str(self.output), "--max-bytes", "1000000"],
                               capture_output=True, encoding="utf-8")
         self.assertEqual(made.returncode, 0, made.stderr)
+        self.assertEqual(list(self.output.iterdir()), [self.output / "packet.json"])
         self.target.write_bytes(b"New revision")
         checked = subprocess.run([sys.executable, str(script), "check", "--packet",
                                    str(self.output / "packet.json")], capture_output=True, encoding="utf-8")
         self.assertEqual(checked.returncode, 1, checked.stderr)
         self.assertFalse(json.loads(checked.stdout)["current"])
-        self.write(self.output / "packet.md", "A substituted worker view.")
-        with self.assertRaisesRegex(ValueError, "Markdown view"):
-            rh.check_packet(self.output / "packet.json")
 
 
 if __name__ == "__main__":

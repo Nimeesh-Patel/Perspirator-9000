@@ -1,15 +1,8 @@
 # Perspirator 9000
 
-Perspirator is a portable institution for criticism, error correction, and
-delegating mechanical work to tools around an Obsidian vault of `***` Problem
-Notes. Its explanatory heart is the **Theory of LLMs** in the vault runtime:
-the human collaborator supplies problems, criticism, and new explanatory
-knowledge; agents and scripts perform perspiration over that knowledge and
-those criteria.
-
-This repository is not the institution's current theory. It packages its
-repeatable mechanisms and thin host adapters. The vault supplies the live
-runtime, policies, and working explanations.
+Perspirator follows the consequences of a supplied explanation through an
+Obsidian vault and other sources. The vault owns the research instructions.
+This repository supplies the tools and host adapters.
 
 ## One owner for each role
 
@@ -45,14 +38,16 @@ detailed interface.
 `Vault Evolution.md` owns the open-system boundary between the vault and
 bounded native providers.
 
-`thales_index.py` lists live Thales note paths within a fixed output budget.
-Its optional `--audit` and `--json` modes expose note details and partial
-reads. Resolve incoming links through Obsidian for structural edits.
+Use Obsidian for Thales search, file lists and links. The installation
+check reports unreadable notes.
 `role_harness.py refresh --vault "/path/to/vault"` reads the active Bootstrap
 and runtime. Append selected instruction paths, optionally as
 `memory/policies/Recall.md=<sha256>`. Matching revisions return the hash alone.
-The caller holds the text. No session state is stored.
-The same tool discovers roles and prepares exact, bounded handoffs.
+Use `refresh --vault "/path/to/vault" --only "memory/policies/Recall.md"`
+to add instructions after startup without repeating the runtime.
+The caller holds the text. No session state is stored. Separate workers
+read the same `packet.json` that `check` verifies. Rebuild earlier handoffs
+for this single-file format.
 `context_query.py nominate` checks names, aliases and source revisions.
 Read known paths directly in Obsidian. For discovery try
 

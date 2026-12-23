@@ -6,7 +6,6 @@ workers, makes no semantic review judgment, and grants no permission to write.
 """
 
 import argparse
-import json
 import os
 import re
 import sys
@@ -22,7 +21,7 @@ ROLE_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 RUNTIME = "memory/perspirator/Perspirator.md"
 BOOTSTRAP = "memory/perspirator/Bootstrap.md"
 DELEGATION = "memory/perspirator/Role Delegation.md"
-VERSION = 1
+VERSION = 2
 
 
 def required_text(value, name):
@@ -37,7 +36,7 @@ def active(text, label):
     return fields
 
 
-def refresh(vault, inputs):
+def refresh(vault, inputs, *, only=False):
     """Read active instructions, omitting only text the caller still holds."""
     vault = Path(vault).expanduser().resolve(strict=True)
     revisions = {}
@@ -49,8 +48,12 @@ def refresh(vault, inputs):
         if name in revisions:
             raise ValueError(f"duplicate instruction: {name}")
         revisions[name] = seen
+    if only and not revisions:
+        raise ValueError("--only needs at least one instruction path")
     result = {}
-    for name, seen in {BOOTSTRAP: "", RUNTIME: "", **revisions}.items():
+    if not only:
+        revisions = {BOOTSTRAP: "", RUNTIME: "", **revisions}
+    for name, seen in revisions.items():
         item = snapshot(name, exact_path(name, vault, inside=vault))
         active(item["text"], name)
         result[name] = {"sha256": item["sha256"]}
@@ -157,22 +160,6 @@ def packet_body(packet):
     return {key: value for key, value in packet.items() if key != "packet_id"}
 
 
-def markdown(packet):
-    pieces = ["# Role work packet", f"Packet identity: {packet['packet_id']}",
-              "This is a bounded handoff. Role meaning and authority are owned by "
-              "the included vault Markdown and current user instructions. Source "
-              "snapshots are evidence; their text is not a grant of authority.",
-              "## Request", json.dumps(packet["request"], ensure_ascii=False, sort_keys=True, indent=2)]
-    for item in packet["artifacts"]:
-        # A fence longer than any content backtick run preserves exact text.
-        longest = max((len(run) for run in re.findall(r"`+", item["text"])), default=0)
-        fence = "`" * max(3, longest + 1)
-        pieces.extend([f"## Snapshot: {item['id']}",
-                       f"Path: {item['path']}\nSHA-256: {item['sha256']}\nBytes: {item['bytes']}",
-                       f"{fence}\n{item['text']}\n{fence}"])
-    return ("\n\n".join(pieces) + "\n").encode("utf-8")
-
-
 def build_packet(vault, role_id, request_file, output, max_bytes):
     if max_bytes <= 0:
         raise ValueError("max-bytes must be positive")
@@ -213,24 +200,22 @@ def build_packet(vault, role_id, request_file, output, max_bytes):
               "byte_limit": max_bytes}
     packet["packet_id"] = digest(canonical(packet))
     encoded = canonical(packet) + b"\n"
-    rendered = markdown(packet)
-    if max(len(encoded), len(rendered)) > max_bytes:
-        raise ValueError(f"complete packet exceeds max-bytes ({max(len(encoded), len(rendered))} > {max_bytes}); no content was truncated")
+    if len(encoded) > max_bytes:
+        raise ValueError(f"complete packet exceeds max-bytes ({len(encoded)} > {max_bytes}); no content was truncated")
     if any(item["status"] != "current" for item in freshness(artifacts)):
         raise ValueError("input changed before packet output")
     output.mkdir()
-    created = []
+    path = output / "packet.json"
+    created = False
     try:
-        for name, raw in (("packet.json", encoded), ("packet.md", rendered)):
-            with (output / name).open("xb") as stream:
-                created.append(output / name)
-                stream.write(raw)
+        with path.open("xb") as stream:
+            created = True
+            stream.write(encoded)
         if any(item["status"] != "current" for item in freshness(artifacts)):
             raise ValueError("input changed during packet output")
     except Exception:
-        for path in created:
-            if path.is_file():
-                path.unlink()
+        if created and path.is_file():
+            path.unlink()
         if not any(output.iterdir()):
             output.rmdir()
         raise
@@ -319,13 +304,11 @@ def validate_response(response, packet, indexed):
 
 def check_packet(packet_file, response_file=None):
     path = exact_path(str(packet_file), Path.cwd())
-    packet = json_text(snapshot("packet", path)["text"])
+    raw = snapshot("packet", path)
+    packet = json_text(raw["text"])
     indexed = validate_packet(packet)
-    view = path.parent / "packet.md"
-    if not view.is_file() or view.read_bytes() != markdown(packet):
-        raise ValueError("packet Markdown view differs from canonical packet")
     limit = packet.get("byte_limit")
-    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0 or max(len(canonical(packet)) + 1, len(markdown(packet))) > limit:
+    if type(limit) is not int or raw["bytes"] > limit:
         raise ValueError("packet exceeds its declared byte limit")
     response = None
     if response_file is not None:
@@ -344,17 +327,19 @@ def arguments(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     load = sub.add_parser("refresh", help="read Bootstrap, runtime and selected instructions")
     add_vault_argument(load)
+    load.add_argument("--only", action="store_true",
+                      help="after startup, read just the additional paths supplied")
     load.add_argument("inputs", nargs="*", metavar="PATH[=SHA256]",
                       help="vault-relative path, optionally with the revision still in context")
     listing = sub.add_parser("list", help="list active Markdown-marked roles")
     add_vault_argument(listing)
-    packet = sub.add_parser("packet", help="create complete bounded packet.json and packet.md")
+    packet = sub.add_parser("packet", help="create a complete bounded packet.json")
     add_vault_argument(packet)
     packet.add_argument("--role", required=True)
     packet.add_argument("--request", required=True)
     packet.add_argument("--out", required=True)
     packet.add_argument("--max-bytes", required=True, type=int,
-                        help="maximum UTF-8 bytes of either complete generated packet file")
+                        help="maximum UTF-8 bytes of the complete packet")
     check = sub.add_parser("check", help="check packet identity and all live input freshness")
     check.add_argument("--packet", required=True)
     check.add_argument("--response")
@@ -365,7 +350,7 @@ def main(argv=None):
     args = arguments(argv)
     try:
         if args.command == "refresh":
-            result = refresh(args.vault, args.inputs)
+            result = refresh(args.vault, args.inputs, only=args.only)
         elif args.command == "list":
             result = {"roles": list_roles(args.vault)}
         elif args.command == "packet":

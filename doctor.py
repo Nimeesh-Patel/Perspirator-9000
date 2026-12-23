@@ -23,7 +23,6 @@ def check(label, ok, detail=""):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from note_chunks import frontmatter_fields, read_note  # noqa: E402,F401
 from policy_index import active_policy_surface  # noqa: E402
-from thales_index import thales_surface  # noqa: E402
 from role_harness import list_roles  # noqa: E402
 from contract_copy import validate_contract_copies  # noqa: E402
 from installation import manifest_problems  # noqa: E402
@@ -45,6 +44,24 @@ def check_active_note(label, path):
     fields = frontmatter_fields(text)
     check(f"{label} status is active", fields.get("status") == "active",
           f"status: {fields.get('status')!r}")
+
+
+def check_thales(directory):
+    """Check readability without building a second catalogue of vault content."""
+    errors = []
+    count = 0
+    try:
+        for path in directory.iterdir():
+            if path.suffix.casefold() == ".md" and not path.is_dir():
+                try:
+                    path.read_text(encoding="utf-8")
+                    count += 1
+                except (OSError, UnicodeError) as exc:
+                    errors.append(f"{path.name}: {exc}")
+    except OSError as exc:
+        errors.append(str(exc))
+    check("Thales working-memory surface is readable", not errors,
+          "; ".join([f"{count} readable notes", *errors]))
 
 
 def validate_vault(vault):
@@ -71,17 +88,7 @@ def validate_vault(vault):
               f"{len(roles)} roles")
     except ValueError as exc:
         check("active role surface is well formed", False, str(exc))
-    try:
-        thales_notes, errors = thales_surface(vault)
-        total_kb = sum(rec["bytes"] for rec in thales_notes) / 1024
-        detail = f"{len(thales_notes)} readable notes ({total_kb:.1f} KB)"
-        if errors:
-            detail += "; " + "; ".join(
-                f"{error['path']}: {error['error']}" for error in errors
-            )
-        check("Thales working-memory surface is readable", not errors, detail)
-    except (OSError, ValueError) as exc:
-        check("Thales working-memory surface is readable", False, str(exc))
+    check_thales(vault / "memory" / "Thales")
 
 
 NOT_SHIPPED = {"install.py"}

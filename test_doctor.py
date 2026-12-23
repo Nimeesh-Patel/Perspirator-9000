@@ -12,6 +12,19 @@ from installation import write_manifest
 
 
 class DoctorActiveNoteTests(unittest.TestCase):
+    def test_thales_reports_missing_directory_and_unreadable_notes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(doctor, "RESULTS", []), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            root = Path(tmp)
+            doctor.check_thales(root / "missing")
+            (root / "OK.md").write_text("A problem", encoding="utf-8")
+            (root / "attachment.bin").write_bytes(b"\xff")
+            doctor.check_thales(root)
+            (root / "Bad.MD").write_bytes(b"\xff")
+            doctor.check_thales(root)
+            self.assertEqual(doctor.RESULTS, [False, True, False])
+            self.assertIn("Bad.MD", output.getvalue())
+
     def test_invalid_or_unavailable_active_text_cannot_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             note = Path(tmp) / "Active.md"
