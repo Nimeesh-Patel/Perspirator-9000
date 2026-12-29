@@ -87,11 +87,15 @@ def logs(root, pattern, name, at):
 
 def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offset=0,
            thread=None, since=None, home=None):
-    """Search literal phrases or reopen one verified turn with its adjacent messages."""
+    """Search literal phrases, list a thread or reopen a verified exchange."""
     home = home or Path.home()
     terms = [" ".join(t.casefold().split()) for t in terms]
-    if bool(at) == bool(terms) or not all(terms) or not 1 <= limit <= 20 or offset < 0:
-        raise ValueError("supply nonempty --text or --at, limit 1..20 and nonnegative offset")
+    if thread is not None and not thread.strip():
+        raise ValueError("--thread needs an exact thread ID")
+    if not (at or terms or thread) or (at and terms) or not all(terms):
+        raise ValueError("supply --text, an exact --thread, or --at. Omit --text to list a thread")
+    if not 1 <= limit <= 20 or offset < 0:
+        raise ValueError("use --limit 1..20 and a nonnegative --offset")
     if at and not re.fullmatch(r"[0-9a-f]{20}:\d+:[0-9a-f]{20}", at):
         raise ValueError("use the exact locator from a search result")
     if at and (thread or since):
@@ -123,7 +127,8 @@ def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offs
             if name == "gemini" and path.name == "transcript.jsonl":
                 errors.append([relative, "compact Gemini transcript may omit content"])
             previous = None
-            nearby = deque(maxlen=2)
+            # Continuations need only the selected turn.
+            nearby = deque(maxlen=0 if offset else 2)
             remaining = None
             try:
                 with open_log(path) as stream:
@@ -173,7 +178,7 @@ def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offs
                             if cutoff and (not day or day < cutoff):
                                 continue
                             text_out = " ".join(text.split())
-                            start = max(0, folded.find(terms[0]) - 120)
+                            start = max(0, folded.find(terms[0]) - 120) if terms else 0
                             size = 420
                         locator = f"{key}:{line}:{digest(role + chr(0) + text)}"
                         if at:
@@ -188,7 +193,9 @@ def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offs
                             if locator == at:
                                 matches.extend(nearby)
                                 record["selected"] = True
-                                remaining = 3
+                                if record["has_more"]:
+                                    record["next_offset"] = start + size
+                                remaining = nearby.maxlen + 1
                             if remaining is not None:
                                 matches.append(record)
                                 remaining -= 1
@@ -217,7 +224,8 @@ def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offs
                                       errors=len(errors),
                                       since=since, thread=thread,
                                       matches=total if not at else None, offset=offset,
-                                      messages="visible adjacent turns" if at else
+                                      messages="selected turn" if at and offset else
+                                      "visible adjacent turns" if at else
                                       "user and assistant" if include_replies else "user"),
                            freshness={"read_at": datetime.now(timezone.utc).isoformat()},
                            records=matches if at else [r for _, r in matches[offset:]], errors=errors[:5])

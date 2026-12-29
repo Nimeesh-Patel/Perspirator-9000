@@ -20,6 +20,9 @@ from note_chunks import frontmatter_fields, section, unfenced_lines
 ROLE_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 RUNTIME = "memory/perspirator/Perspirator.md"
 BOOTSTRAP = "memory/perspirator/Bootstrap.md"
+STARTUP = (BOOTSTRAP, RUNTIME, "memory/policies/Epistemic Policy.md",
+           "memory/policies/Recall.md", "memory/perspirator/Error Correction role.md",
+           "memory/perspirator/Optimism role.md")
 DELEGATION = "memory/perspirator/Role Delegation.md"
 VERSION = 2
 
@@ -52,7 +55,7 @@ def refresh(vault, inputs, *, only=False):
         raise ValueError("--only needs at least one instruction path")
     result = {}
     if not only:
-        revisions = {BOOTSTRAP: "", RUNTIME: "", **revisions}
+        revisions = dict.fromkeys(STARTUP, "") | revisions
     for name, seen in revisions.items():
         item = snapshot(name, exact_path(name, vault, inside=vault))
         active(item["text"], name)
@@ -325,7 +328,7 @@ def check_packet(packet_file, response_file=None):
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    load = sub.add_parser("refresh", help="read Bootstrap, runtime and selected instructions")
+    load = sub.add_parser("refresh", help="read startup, research, correction and selected instructions")
     add_vault_argument(load)
     load.add_argument("--only", action="store_true",
                       help="after startup, read just the additional paths supplied")

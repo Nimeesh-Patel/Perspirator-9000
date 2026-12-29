@@ -78,10 +78,13 @@ class RoleHarnessTests(unittest.TestCase):
         (self.output / "packet.json").write_bytes(rh.canonical(packet) + b"\n")
 
     def test_refresh_only_omits_unchanged_instructions_still_held(self):
-        self.write(self.vault / rh.BOOTSTRAP, "---\nstatus: active\n---\nStart here.")
+        for name in rh.STARTUP:
+            self.write(self.vault / name, "---\nstatus: active\n---\n" + name)
         policy = "memory/policies/Chosen.md"
         first = rh.refresh(self.vault, [policy])
-        self.assertEqual(list(first), [rh.BOOTSTRAP, rh.RUNTIME, policy])
+        self.assertEqual(list(first), [*rh.STARTUP, policy])
+        self.assertEqual(rh.refresh(self.vault, []), {k: first[k] for k in rh.STARTUP})
+        self.assertEqual(rh.refresh(self.vault, [rh.STARTUP[-1], policy]), first)
         self.assertEqual(rh.refresh(self.vault, [policy], only=True), {policy: first[policy]})
         with self.assertRaisesRegex(ValueError, "at least one"):
             rh.refresh(self.vault, [], only=True)
@@ -98,6 +101,17 @@ class RoleHarnessTests(unittest.TestCase):
         for bad in [seen * 2, ["../draft.md"], ["memory/Thales/X.md"], ["memory/policies/Gone.md"]]:
             with self.subTest(bad=bad), self.assertRaises((ValueError, OSError)):
                 rh.refresh(self.vault, bad)
+
+    def test_startup_rechecks_research_and_review_even_without_explicit_paths(self):
+        for name in rh.STARTUP:
+            self.write(self.vault / name, "---\nstatus: active\n---\nCurrent.")
+        for name in ("memory/policies/Epistemic Policy.md", "memory/policies/Recall.md",
+                     "memory/perspirator/Error Correction role.md", "memory/perspirator/Optimism role.md"):
+            self.write(self.vault / name, "---\nstatus: retired\n---\nOld.")
+            with self.assertRaisesRegex(ValueError, "active"):
+                rh.refresh(self.vault, [])
+            self.write(self.vault / name, "---\nstatus: active\n---\nRevised.")
+            self.assertIn("Revised.", rh.refresh(self.vault, [])[name]["text"])
 
     def test_discovery_has_current_identity_and_rejects_duplicate_or_malformed_roles(self):
         roles = rh.list_roles(self.vault)

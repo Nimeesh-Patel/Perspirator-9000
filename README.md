@@ -40,11 +40,11 @@ bounded native providers.
 
 Use Obsidian for Thales search, file lists and links. The installation
 check reports unreadable notes.
-`role_harness.py refresh --vault "/path/to/vault"` reads the active Bootstrap
-and runtime. Append selected instruction paths, optionally as
-`memory/policies/Recall.md=<sha256>`. Matching revisions return the hash alone.
-Use `refresh --vault "/path/to/vault" --only "memory/policies/Recall.md"`
-to add instructions after startup without repeating the runtime.
+`role_harness.py refresh --vault "/path/to/vault"` reads Bootstrap, runtime,
+Epistemic Policy, Recall, Error Correction role and Optimism role together.
+Append extra paths or supply `path=sha256` for text still held. Matching
+revisions return the hash alone. Use `refresh --vault "/path/to/vault"
+--only "memory/policies/Note Placement.md"` to add just that instruction.
 The caller holds the text. No session state is stored. Separate workers
 read the same `packet.json` that `check` verifies. Rebuild earlier handoffs
 for this single-file format.
@@ -75,12 +75,12 @@ python context_query.py revisit --vault "/path/to/vault" --path "Question.md" --
 `chats` scans local Claude Code project logs, Codex rollout logs and Gemini
 Antigravity brain transcripts. Compressed Codex logs use the same optional
 `zstandard` package as Anki backups. Search covers literal phrases in visible
-user turns by default. Narrow it with `--thread <ID>` or `--since YYYY-MM-DD`
-(local midnight, using message dates, so date-only searches still scan logs).
+user turns by default. Use `--thread <ID>` alone to list a known thread.
+Add `--include-replies` for both speakers or `--since YYYY-MM-DD` for local dates.
 Gemini uses the full transcript when available. A locator checks the logical
 source, line and message text, including for older compact references.
-Compact reads report partial coverage. With `--at`, `has_more` indicates
-whether a later chunk exists.
+Compact reads report partial coverage. To continue a long turn, repeat
+`--at` with `--offset` set to its `next_offset`. Only the first page includes neighbours.
 Surrounding messages follow log order and can include quotations or branches.
 Read coverage and truncation before using a passage. Results may be private.
 There is no persistent index, network service or export of transcripts.

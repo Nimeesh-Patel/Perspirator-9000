@@ -50,7 +50,9 @@ class ConversationTests(unittest.TestCase):
         item = result["records"][0]
         self.assertEqual(item["thread"], "thread")
         self.assertIn("tail", item["text"])
-        self.assertTrue(lookup(home=self.home, at=item["at"])["records"][0]["has_more"])
+        first = lookup(home=self.home, at=item["at"])["records"][0]
+        self.assertTrue(first["has_more"])
+        self.assertEqual(first["next_offset"], len(first["text"]))
         last = lookup(home=self.home, at=item["at"], offset=2500)["records"][0]
         self.assertEqual(last["text"], " tail")
         self.assertTrue(last["truncated"])
@@ -98,6 +100,24 @@ class ConversationTests(unittest.TestCase):
         result = lookup(home=self.home, at=clipped)
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["records"][1]["text"], "answer")
+
+    def test_thread_without_phrase_and_continuation_without_repeated_neighbours(self):
+        for session in ("p", "q"):
+            self.log(f".claude/projects/test/{session}.jsonl",
+                     dict(type="user", message=dict(content=session)),
+                     dict(type="assistant", message=dict(content="x"*2401)),
+                     dict(type="user", message=dict(content="next")))
+        rows = lookup(home=self.home, thread="p", include_replies=True)["records"]
+        self.assertEqual([r["thread"] for r in rows], ["p"] * 3)
+        at = next(r["at"] for r in rows if r["role"] == "assistant")
+        before, answer, after = lookup(home=self.home, at=at)["records"]
+        self.assertEqual((before["text"], after["text"]), ("p", "next"))
+        tail, = lookup(home=self.home, at=at, offset=answer["next_offset"])["records"]
+        self.assertEqual(answer["text"] + tail["text"], "x"*2401)
+        self.assertNotIn("next_offset", tail)
+        for args in ({}, {"terms": [" "]}, {"terms": ["a"], "limit": 25}, {"terms": ["a"], "thread": ""}):
+            with self.assertRaises(ValueError):
+                lookup(home=self.home, **args)
 
     def test_filter_by_message_date_and_session_identity(self):
         for session in ("one", "two"):

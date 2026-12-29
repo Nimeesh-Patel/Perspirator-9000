@@ -424,17 +424,17 @@ def arguments(argv=None):
     again.add_argument("--limit", type=int, default=10)
     again.add_argument("--offset", type=int, default=0)
     from conversation_query import STORES
-    chats = sub.add_parser("chats", help="find local exchanges without copying transcripts")
-    select = chats.add_mutually_exclusive_group(required=True)
+    chats = sub.add_parser("chats", help="find local ChatGPT Work/Codex, Claude Code and Antigravity exchanges")
+    select = chats.add_mutually_exclusive_group()
     select.add_argument("--text", action="append", help="literal phrase, repeat to require all")
-    select.add_argument("--at", help="reopen a search result with surrounding visible messages")
+    select.add_argument("--at", help="reopen a result with two visible turns on either side")
     chats.add_argument("--host", choices=STORES)
-    chats.add_argument("--thread", help="search one exact thread ID")
+    chats.add_argument("--thread", help="list one exact thread ID, optionally filtered by --text")
     chats.add_argument("--since", help="search from YYYY-MM-DD inclusive, computer's local time")
     chats.add_argument("--include-replies", action="store_true", help="also search assistant messages")
-    chats.add_argument("--limit", type=int, default=6)
+    chats.add_argument("--limit", type=int, default=6, help="search results per page, 1..20 (default 6)")
     chats.add_argument("--offset", type=int, default=0,
-                       help="skip results, or skip characters of the selected turn with --at")
+                       help="skip results, or use the selected turn's next_offset with --at")
     command = sub.add_parser("nominate", help="check paths and names, search Obsidian or rank questions")
     add_vault_argument(command)
     command.add_argument("--text", action="append", default=[],

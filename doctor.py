@@ -23,7 +23,7 @@ def check(label, ok, detail=""):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from note_chunks import frontmatter_fields, read_note  # noqa: E402,F401
 from policy_index import active_policy_surface  # noqa: E402
-from role_harness import list_roles  # noqa: E402
+from role_harness import STARTUP, list_roles  # noqa: E402
 from contract_copy import validate_contract_copies  # noqa: E402
 from installation import manifest_problems  # noqa: E402
 
@@ -67,15 +67,14 @@ def check_thales(directory):
 def validate_vault(vault):
     base = vault / "memory" / "perspirator"
     print("\nCanonical runtime")
-    check_active_note("runtime", base / "Perspirator.md")
-    check_active_note("bootstrap note", base / "Bootstrap.md")
+    for name in STARTUP:
+        check_active_note(Path(name).stem, vault / name)
     check_active_note("policy loader note",
                       vault / "memory" / "policies" / "Policy Loader.md")
     check_active_note("tool routes note", base / "Tool Routes.md")
     check_active_note("role delegation note", base / "Role Delegation.md")
     check_active_note("candidate selection note", base / "Candidate Selection.md")
     check_active_note("neighbour retrieval note", base / "Neighbour Retrieval.md")
-    check_active_note("error correction role note", base / "Error Correction role.md")
     try:
         policies = active_policy_surface(vault)
         check("active policy surface is well formed", True,
