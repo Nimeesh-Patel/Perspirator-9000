@@ -102,16 +102,30 @@ class RoleHarnessTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises((ValueError, OSError)):
                 rh.refresh(self.vault, bad)
 
-    def test_startup_rechecks_research_and_review_even_without_explicit_paths(self):
+    def test_startup_parts_preserve_every_revision_and_fit_separate_previews(self):
+        def read(*args):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(rh.main(["refresh", "--vault", str(self.vault), *args]), 0)
+            return out.getvalue().encode("utf-8")
+
         for name in rh.STARTUP:
-            self.write(self.vault / name, "---\nstatus: active\n---\nCurrent.")
+            size = 3800 if name == rh.RUNTIME else 550
+            self.write(self.vault / name, "---\nstatus: active\n---\n" + "é" * size)
+        full = read()
+        research, runtime = read("--part", "research"), read("--part", "runtime")
+        preview_bytes = 9800  # Reproduce a clipped host preview with multibyte text.
+        self.assertGreater(len(full), preview_bytes)
+        self.assertLess(max(len(research), len(runtime)), preview_bytes)
+        self.assertEqual(set(json.loads(runtime)), {rh.RUNTIME})
+        self.assertNotIn(rh.RUNTIME, json.loads(research))
+        self.assertEqual(json.loads(research) | json.loads(runtime), json.loads(full))
         for name in ("memory/policies/Epistemic Policy.md", "memory/policies/Recall.md",
                      "memory/perspirator/Error Correction role.md", "memory/perspirator/Optimism role.md"):
             self.write(self.vault / name, "---\nstatus: retired\n---\nOld.")
             with self.assertRaisesRegex(ValueError, "active"):
                 rh.refresh(self.vault, [])
             self.write(self.vault / name, "---\nstatus: active\n---\nRevised.")
-            self.assertIn("Revised.", rh.refresh(self.vault, [])[name]["text"])
+            self.assertIn("Revised.", json.loads(read("--part", "research"))[name]["text"])
 
     def test_discovery_has_current_identity_and_rejects_duplicate_or_malformed_roles(self):
         roles = rh.list_roles(self.vault)

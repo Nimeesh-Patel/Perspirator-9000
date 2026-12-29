@@ -23,6 +23,8 @@ BOOTSTRAP = "memory/perspirator/Bootstrap.md"
 STARTUP = (BOOTSTRAP, RUNTIME, "memory/policies/Epistemic Policy.md",
            "memory/policies/Recall.md", "memory/perspirator/Error Correction role.md",
            "memory/perspirator/Optimism role.md")
+STARTUP_PARTS = {"research": tuple(name for name in STARTUP if name != RUNTIME),
+                 "runtime": (RUNTIME,)}
 DELEGATION = "memory/perspirator/Role Delegation.md"
 VERSION = 2
 
@@ -330,8 +332,10 @@ def arguments(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     load = sub.add_parser("refresh", help="read startup, research, correction and selected instructions")
     add_vault_argument(load)
-    load.add_argument("--only", action="store_true",
-                      help="after startup, read just the additional paths supplied")
+    selection = load.add_mutually_exclusive_group()
+    selection.add_argument("--only", action="store_true", help="read just the supplied paths")
+    selection.add_argument("--part", choices=STARTUP_PARTS,
+                           help="one startup read for bounded hosts. Read both parts separately")
     load.add_argument("inputs", nargs="*", metavar="PATH[=SHA256]",
                       help="vault-relative path, optionally with the revision still in context")
     listing = sub.add_parser("list", help="list active Markdown-marked roles")
@@ -353,7 +357,10 @@ def main(argv=None):
     args = arguments(argv)
     try:
         if args.command == "refresh":
-            result = refresh(args.vault, args.inputs, only=args.only)
+            if args.part and args.inputs:
+                raise ValueError("use --only for additional paths after both startup reads")
+            result = refresh(args.vault, STARTUP_PARTS.get(args.part, args.inputs),
+                             only=args.only or args.part is not None)
         elif args.command == "list":
             result = {"roles": list_roles(args.vault)}
         elif args.command == "packet":

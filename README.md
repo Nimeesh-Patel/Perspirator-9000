@@ -40,11 +40,12 @@ bounded native providers.
 
 Use Obsidian for Thales search, file lists and links. The installation
 check reports unreadable notes.
-`role_harness.py refresh --vault "/path/to/vault"` reads Bootstrap, runtime,
-Epistemic Policy, Recall, Error Correction role and Optimism role together.
-Append extra paths or supply `path=sha256` for text still held. Matching
-revisions return the hash alone. Use `refresh --vault "/path/to/vault"
---only "memory/policies/Note Placement.md"` to add just that instruction.
+The installed skill runs `role_harness.py refresh --vault "/path/to/vault"`
+with `--part research` and `--part runtime` in separate calls so a host's
+output preview can show both. Together they return the same six documents
+as plain `refresh`. Read the originals if a result is clipped.
+Use `--only` with explicit paths for additional instructions. With either
+plain or `--only` reads, `path=sha256` suppresses text still held at that revision.
 The caller holds the text. No session state is stored. Separate workers
 read the same `packet.json` that `check` verifies. Rebuild earlier handoffs
 for this single-file format.
@@ -82,6 +83,7 @@ source, line and message text, including for older compact references.
 Compact reads report partial coverage. To continue a long turn, repeat
 `--at` with `--offset` set to its `next_offset`. Only the first page includes neighbours.
 Surrounding messages follow log order and can include quotations or branches.
+Chat results exclude tool records, even when all visible turns were recovered.
 Read coverage and truncation before using a passage. Results may be private.
 There is no persistent index, network service or export of transcripts.
 

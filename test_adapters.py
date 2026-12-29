@@ -73,6 +73,8 @@ class AdapterDeclarationTests(unittest.TestCase):
 
             self.assertEqual(completed.returncode, 0, completed.stderr)
             expected = render((repo / "SKILL.md").read_text(encoding="utf-8"), vault, repo)
+            for part in ("research", "runtime"):
+                self.assertEqual(expected.count(f"--part {part}"), 1)
             for directory, filename in ((codex, "SKILL.md"), (claude, "perspirate.md")):
                 self.assertEqual((directory / filename).read_text(encoding="utf-8"), expected)
                 self.assertEqual(set(load_manifest(directory)["files"]), {filename})

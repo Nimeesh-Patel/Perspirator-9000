@@ -33,6 +33,8 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(len(result["records"]), 1)
         at = result["records"][0]["at"]
         context = lookup(home=self.home, at=at)
+        self.assertFalse(result["scope"]["tool_results_included"])
+        self.assertFalse(context["scope"]["tool_results_included"])
         self.assertEqual([m["text"] for m in context["records"]],
                          ["Which condition?", "Keep the\nlink", "Done"])
         file.write_text(file.read_text().replace("Keep", "Drop"))

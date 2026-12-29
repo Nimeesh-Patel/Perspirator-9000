@@ -221,7 +221,7 @@ def lookup(*, terms=(), at=None, host=None, include_replies=False, limit=6, offs
         status = "unavailable"
     return provider_result("local-conversations", "exchange" if at else "search", status,
                            scope=dict(files=counts, malformed_rows=skipped, truncated_rows=truncated,
-                                      errors=len(errors),
+                                      errors=len(errors), tool_results_included=False,
                                       since=since, thread=thread,
                                       matches=total if not at else None, offset=offset,
                                       messages="selected turn" if at and offset else

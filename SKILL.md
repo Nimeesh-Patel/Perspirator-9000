@@ -11,11 +11,14 @@ description: >-
 Vault root: `{{VAULT_PATH}}`
 Structural tools: `{{TOOLS_DIR}}`
 
-Start each invocation with
-`python '{{TOOLS_DIR}}/role_harness.py' refresh --vault '{{VAULT_PATH}}'`.
-Follow Bootstrap and the runtime. For additional instructions in the
-same invocation use `refresh --only` with their paths. Reuse `path=sha256`
-only for full text still in context for this problem. Read all changes.
+Start every invocation with both reads in separate tool calls.
+
+1. `python '{{TOOLS_DIR}}/role_harness.py' refresh --vault '{{VAULT_PATH}}' --part research`
+2. `python '{{TOOLS_DIR}}/role_harness.py' refresh --vault '{{VAULT_PATH}}' --part runtime`
+
+Read both in full before working. If clipped, open the saved output
+or read the affected originals. Follow Bootstrap and the runtime.
+Add other instructions with `refresh --only` and their paths.
 
 Without the tool, reopen `{{VAULT_PATH}}/memory/perspirator/Bootstrap.md`
 and follow it. Stop dependent work and report any required path you
