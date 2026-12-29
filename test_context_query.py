@@ -33,6 +33,36 @@ class ContextQueryTests(unittest.TestCase):
     def nominate(self, **kwargs):
         return cq.nominate(self.vault, max_bytes=1000000, **kwargs)
 
+    @patch.object(ObsidianCLI, "probe", return_value={"ok": True})
+    @patch.object(ObsidianCLI, "_run")
+    @patch.object(nb, "match_batch")
+    def test_native_and_ranked_have_independent_limits(self, batch, run, probe):
+        run.return_value = dict(ok=True, data=['["nested/Two.md","One.md"]'])
+        digest = hashlib.sha256((self.vault / "One.md").read_bytes()).hexdigest()
+        batch.return_value = dict(header=dict(freshness={}, source_sha256={"One.md": digest}),
+                                  queries=[dict(results=[{"note": "One.md"}],
+                                                graph={"status": "disabled"})], refresh=None)
+        result = self.nominate(searches=["answer"], texts=["broad question"], brief=True, k=1)
+        self.assertIn("limit=2", run.call_args.args[0])
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["obsidian"], [dict(query="answer", paths=["nested/Two.md"], has_more=True)])
+        self.assertEqual(result["records"][0]["paths"], ["One.md"])
+
+    @patch.object(ObsidianCLI, "probe", return_value={"ok": True})
+    @patch.object(ObsidianCLI, "_run")
+    @patch.object(nb, "match_batch")
+    def test_native_distinguishes_empty_failed_and_out_of_scope(self, batch, run, probe):
+        run.side_effect = [dict(ok=True, data=[s]) for s in ("No matches found.", "", '["One.md"]')]
+        result = self.nominate(searches=["none", "broken", "outside"], corpus="memory", brief=True)
+        batch.assert_not_called()
+        self.assertIn("path=memory", run.call_args.args[0])
+        empty, broken, outside = result["obsidian"]
+        self.assertEqual(empty, dict(query="none", paths=[], has_more=False))
+        for entry in (broken, outside):
+            self.assertEqual(entry["status"], "unavailable")
+            self.assertEqual(entry["paths"], [])
+        self.assertEqual(result["status"], "partial")
+
     def test_standalone_link_stays_with_its_paragraph(self):
         text = "Question\n***\nOlder\n\nFirst line\nSecond line\n\n[[A]]\n[[B]]"
         self.assertEqual(cq.link_passage(text, 8, "[[B]]"), ("First line\nSecond line\n[[B]]", False))
@@ -256,8 +286,10 @@ class ContextQueryTests(unittest.TestCase):
             self.write("One.md", "A replacement after nomination.\n")
             return original(artifacts)
 
-        with patch.object(cq, "freshness", side_effect=changed):
-            result = self.nominate(paths=["One.md"])
+        with patch.object(cq, "freshness", side_effect=changed), \
+                patch.object(ObsidianCLI, "search", return_value=(["One.md"], False)):
+            result = self.nominate(paths=["One.md"], searches=["one"])
+        self.assertEqual(cq.reading_list(result)["obsidian"][0]["paths"], [])
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["records"][0]["observation_status"], "changed")
 
@@ -287,12 +319,14 @@ class ContextQueryTests(unittest.TestCase):
         self.assertTrue(any("authorship and adoption are not interpreted" in item
                             for item in result["scope"]["unobserved"]))
 
-    def test_expected_ranked_capability_failure_preserves_named_sources_and_each_failed_facet(self):
+    @patch.object(ObsidianCLI, "search", return_value=(["One.md"], False))
+    def test_expected_ranked_failure_preserves_other_sources_and_each_failed_facet(self, search):
         for failure in (SystemExit("STOP: no retrieval index"), ImportError("no optional model"),
                         OSError("index unreadable"), ValueError("invalid retrieval configuration")):
             with self.subTest(failure=type(failure).__name__), \
                     patch.object(nb, "match_batch", side_effect=failure):
-                result = self.nominate(paths=["One.md"], texts=["first", "second"])
+                result = self.nominate(paths=["One.md"], searches=["one"], texts=["first", "second"])
+            self.assertEqual(result["channels"]["obsidian"][0]["paths"], ["One.md"])
             self.assertEqual(result["status"], "partial")
             self.assertEqual([item["note"] for item in result["records"]], ["One.md"])
             self.assertEqual(result["channels"]["named"][0]["status"], "matched")

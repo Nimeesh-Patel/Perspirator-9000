@@ -44,31 +44,19 @@ def content_words(text):
 
 
 def inverse_document_frequency(texts):
-    """How discriminative each word is, measured over the indexed corpus."""
+    return _idf([content_words(text) for text in texts])
+
+
+def _idf(word_sets):
+    """Each word contributes at most once per indexed unit."""
     import math
-    total = len(texts) or 1
-    seen = {}
-    for text in texts:
-        for word in content_words(text):
-            seen[word] = seen.get(word, 0) + 1
-    return {word: math.log(total / count) for word, count in seen.items()}
+    from collections import Counter
+    counts = Counter(word for words in word_sets for word in words)
+    return {word: math.log(len(word_sets) / count) for word, count in counts.items()}
 
 
 def lexical_coverage(query_words, unit_words, idf):
-    """Share of the query's discriminative weight present in this unit.
-
-    Reads as "this unit carries 80% of the rare terms you asked about". It
-    needs no minimum-length guard, because a short query of rare words is
-    exactly the case that should score highly rather than be zeroed, and a
-    coincidental match on a ubiquitous word carries almost no weight by
-    construction.
-
-    This is the signal cosine cannot supply: an exact rare term — a coined
-    phrase, a proper name, `***` — is where a 384-dimension general-purpose
-    embedding is weakest and a lexical match is strongest.
-    """
-    if not query_words:
-        return 0.0
+    """Share of query weight covered. Several ordinary words can outweigh one rare term."""
     weight = sum(idf.get(word, 0.0) for word in query_words)
     if weight <= 0:
         return 0.0
@@ -722,21 +710,11 @@ _IDF_CACHE = {}
 
 
 def lexical_scores(query_text, meta, eligible, cosine):
-    """IDF-weighted coverage of the query, per eligible unit.
-
-    Ties are broken by cosine at a magnitude six orders below the coverage
-    score. That is a tiebreak, not a blend: a one-word query makes every unit
-    containing the word score 1.0, and "the closest of the units that all
-    contain your term" is a better order than filesystem order.
-    """
+    """Reuse the last corpus's tokens for both IDF and coverage. Cosine breaks close ties."""
     cached = _IDF_CACHE.get("last")
     if cached is None or cached[0] is not meta:
-        texts = [unit["text"] for unit in meta]
-        cached = (meta, inverse_document_frequency(texts),
-                  [content_words(text) for text in texts])
-        # Retain the actual owner, not a recyclable id, and only the last
-        # corpus. The local tuple also remains coherent if another caller
-        # replaces the shared cache while this query is being scored.
+        words = [content_words(unit["text"]) for unit in meta]
+        cached = (meta, _idf(words), words)
         _IDF_CACHE["last"] = cached
     _, idf, words = cached
     query_words = content_words(query_text)
@@ -748,52 +726,22 @@ def lexical_scores(query_text, meta, eligible, cosine):
 
 
 def merge_rankers(eligible, meta, cosine, lexical, limit, mode):
-    """Two independent rankers, interleaved, with provenance kept.
+    """Interleave best units. Two different units can nominate the same note."""
+    by_cosine = [] if mode == "lexical" else collapse_by_note(eligible, meta, cosine, limit)
+    by_lexical = [] if mode == "embedding" else collapse_by_note(
+        (i for i in eligible if lexical[i] > 0), meta, lexical, limit)
 
-    The 2026 blind comparison found cosine and lexical surfacing
-    *different* pairs at roughly equal precision, and on this corpus their
-    top-10 sets still overlap by only 7%. Choosing one therefore discards
-    most of the other's recall — which is what happened, since lexical
-    survived only inside `problem_candidates.py`.
+    sources = {}
+    for label, indices in (("embedding", by_cosine), ("lexical", by_lexical)):
+        for i in indices:
+            sources.setdefault(meta[i]["note"], []).append(label)
 
-    They are interleaved rather than blended. A blended score would need a
-    weight nobody can justify and would hide which signal fired; interleaving
-    needs no constant, gives each ranker equal claim on the top of the list,
-    and `matched_by` says who found what so the agent can discount a hit that
-    only matched words.
-    """
-    by_cosine = [] if mode == "lexical" else collapse_by_note(
-        eligible, meta, cosine, limit)
-    # Only units the lexical ranker actually scored. `collapse_by_note` fills
-    # its quota from the zero-scoring tail otherwise, and a zero is not a
-    # nomination — filtering here rather than inside the merge, because a
-    # filler index can also be a genuine cosine hit and must not be dropped
-    # for appearing in both lists.
-    by_lexical = [] if mode == "embedding" else [
-        index for index in collapse_by_note(
-            [i for i in eligible if lexical[i] > 0], meta, lexical, limit)
-        if lexical[index] > 0]
-
-    cosine_notes = {meta[i]["note"] for i in by_cosine}
-    lexical_notes = {meta[i]["note"] for i in by_lexical}
-
-    order, seen = [], set()
+    first = {}
     for pair in zip_longest(by_cosine, by_lexical):
-        for index in pair:
-            if index is None or meta[index]["note"] in seen:
-                continue
-            seen.add(meta[index]["note"])
-            order.append(index)
-    matched_by = {}
-    for index in order:
-        note = meta[index]["note"]
-        found = []
-        if note in cosine_notes:
-            found.append("embedding")
-        if note in lexical_notes:
-            found.append("lexical")
-        matched_by[index] = found or ["embedding"]
-    return order[:limit], matched_by
+        for i in pair:
+            if i is not None:
+                first.setdefault(meta[i]["note"], i)
+    return list(first.values())[:limit], {i: sources[note] for note, i in first.items()}
 
 
 def score_distribution(scores, eligible):

@@ -209,6 +209,28 @@ class ObsidianCLI:
             raise ValueError(result["error"] or "unverified Sync diff, check the version and path")
         return "\n".join(lines)
 
+    def search(self, query, limit, corpus=None):
+        """Ask Obsidian for paths. One extra result distinguishes a full page from overflow."""
+        probe = self.probe()
+        if not probe["ok"]:
+            raise ValueError(probe["error"])
+        if corpus == "vault":
+            query = rf"({query}) -path:/^memory\//"
+        args = ["path=memory"] if corpus == "memory" else []
+        result = self._run([self.executable, f"vault={self.vault_name}", "search",
+                            f"query={query}", *args, f"limit={limit+1}", "format=json"],
+                           preserve_lines=True)
+        if not result["ok"]:
+            raise ValueError(result["error"])
+        raw = "\n".join(result["data"]).strip()
+        paths = [] if raw == "No matches found." else json.loads(raw)
+        if not isinstance(paths, list) or not all(
+                isinstance(p, str) and p.lower().endswith(".md") and
+                (corpus in (None, "all") or p.startswith("memory/") == (corpus == "memory"))
+                for p in paths):
+            raise ValueError("unexpected Obsidian search results or scope")
+        return paths[:limit], len(paths) > limit
+
     def name_candidates(self, name):
         """Find every matching Markdown name or alias in Obsidian's listings."""
         wanted = str(name).strip().replace("\\", "/")

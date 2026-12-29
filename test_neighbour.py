@@ -529,6 +529,13 @@ class ContractSuite(unittest.TestCase):
 
 
 class NanosecondRefreshTests(unittest.TestCase):
+    def test_different_units_preserve_both_reasons_for_one_note(self):
+        meta = [{"note": path} for path in ("A", "A", "B", "C")]
+        order, sources = nb.merge_rankers(range(4), meta, [4, 0, 3, 1], [0, 2, 0, 3], 2, "both")
+        self.assertEqual(order, [0, 3])
+        self.assertEqual(sources[0], ["embedding", "lexical"])
+        self.assertEqual(sources[3], ["lexical"])
+
     def test_lexical_cache_tracks_actual_corpus_owner_and_stays_bounded(self):
         first = [{"text": "alpha"}, {"text": "other"}]
         second = [{"text": "bravo"}, {"text": "different"}]

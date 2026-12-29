@@ -88,7 +88,7 @@ def verify_ranking(facet, observations, records, revisions):
     return rejected.values()
 
 
-def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=None,
+def nominate(vault, *, texts=(), searches=(), names=(), paths=(), k=10, graph="none", corpus=None,
              rank="both", refresh_index=True, max_bytes, brief=False):
     """Return bounded nominations, preserving independent supplied facets.
 
@@ -106,11 +106,11 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
         raise ValueError("unknown graph selection")
     if corpus not in (None, "all", "vault", "memory"):
         raise ValueError("unknown corpus selection")
-    texts = list(texts)
+    texts, searches = list(texts), list(dict.fromkeys(searches))
     names, paths = [relative_name(value) for value in names], [markdown_path(value) for value in paths]
-    if not (texts or names or paths):
-        raise ValueError("supply at least one --name, --path, or --text")
-    if any(not isinstance(text, str) or not text.strip() for text in texts):
+    if not (texts or searches or names or paths):
+        raise ValueError("supply at least one --name, --path, --search, or --text")
+    if any(not isinstance(text, str) or not text.strip() for text in texts + searches):
         raise ValueError("every text facet must be nonempty")
     supplied_vault = Path(os.path.abspath(Path(vault).expanduser()))
     if not supplied_vault.is_dir():
@@ -151,7 +151,7 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
                               "status": "matched" if note else "unavailable",
                               "candidates": [{"note": note}] if note else []})
 
-    if names:
+    if names or searches:
         from obsidian_cli import ObsidianCLI
         cli = ObsidianCLI(vault, timeout=20)
     for value in names:
@@ -170,6 +170,21 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
         if len(found) != len(resolved["candidates"]):
             entry.update(status="partial", provider_status=resolved["status"])
         named_channel.append(entry)
+    native = []
+    for query in searches:
+        entry = {"query": query, "paths": []}
+        native.append(entry)
+        try:
+            hits, more = cli.search(query, k, corpus)
+        except ValueError as exc:
+            errors.append({"channel": "obsidian", "query": query, "error": str(exc)})
+            entry["status"] = "unavailable"
+            continue
+        entry["has_more"] = more
+        for path in hits:
+            note = nominate_path(path, {"channel": "obsidian", "query": query})
+            if note:
+                entry["paths"].append(note)
     ambiguous = sorted({item["note"] for entry in named_channel
                         if (entry.get("provider_status") or entry["status"]) == "ambiguous"
                         for item in entry["candidates"]})
@@ -213,6 +228,8 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
                for item in entry["candidates"]):
             entry.setdefault("provider_status", entry["status"])
             entry["status"] = "partial"
+    for entry in native:
+        entry["paths"] = [p for p in entry["paths"] if candidates[p]["observation_status"] == "current"]
     if index_header is not None:
         revisions = index_header.pop("source_sha256", {})
         for facet in ranked:
@@ -234,18 +251,21 @@ def nominate(vault, *, texts=(), names=(), paths=(), k=10, graph="none", corpus=
                         for query in ranked)
     missing_nominations = bool(index_header and
                                index_header["freshness"].get("missing_paths"))
+    channels = {"named": named_channel, "ranked": ranked}
+    if native:
+        channels["obsidian"] = native
     result = provider_result(
         "vault-context-query", "nominate",
-        "partial" if errors or graph_partial or missing_nominations else "complete",
+        "partial" if errors or graph_partial or missing_nominations or any(
+            entry.get("has_more") for entry in native) else "complete",
         scope={"vault": str(vault), "names": names, "paths": paths, "text_facets": texts,
-               "ambient": {"enabled": bool(texts), "k_per_facet": k,
+               "ambient": {"enabled": bool(texts or searches), "k_per_facet": k,
                            "rank": rank, "corpus": corpus or "all", "graph": graph},
                "unobserved": limits},
         freshness={"observed_at": observed_at, "index": index_header,
                    "selected_source_checks": current},
         records=list(candidates.values()), errors=errors,
-        version=VERSION, channels={"named": named_channel, "ranked": ranked},
-        index_refresh=refresh, byte_limit=max_bytes)
+        version=VERSION, channels=channels, index_refresh=refresh, byte_limit=max_bytes)
     if brief:
         result = reading_list(result)
     encoded = canonical(result) + b"\n"
@@ -265,12 +285,12 @@ def reading_list(result):
         if "candidate_ranking" in query:
             entry["named_order"] = query["candidate_ranking"]
         facets.append(entry)
+    paths = {k: result["channels"][k] for k in ("named", "obsidian") if k in result["channels"]}
     return provider_result(result["provider"], "reading-list", result["status"],
                            scope={"vault": scope["vault"], **scope["ambient"]},
                            freshness={"observed_at": fresh["observed_at"],
                                       "index": (fresh["index"] or {}).get("freshness")},
-                           records=facets, named=result["channels"]["named"],
-                           errors=result["errors"])
+                           records=facets, errors=result["errors"], **paths)
 
 
 def link_passage(text, number, link):
@@ -415,10 +435,12 @@ def arguments(argv=None):
     chats.add_argument("--limit", type=int, default=6)
     chats.add_argument("--offset", type=int, default=0,
                        help="skip results, or skip characters of the selected turn with --at")
-    command = sub.add_parser("nominate", help="check exact note paths and nominate by ranked facets")
+    command = sub.add_parser("nominate", help="check paths and names, search Obsidian or rank questions")
     add_vault_argument(command)
     command.add_argument("--text", action="append", default=[],
                          help="text facet for neighbour retrieval (repeatable)")
+    command.add_argument("--search", action="append", default=[],
+                         help="native Obsidian search, separate from ranked results (repeatable)")
     command.add_argument("--name", action="append", default=[],
                          help="note name or alias, with or without .md (repeatable)")
     command.add_argument("--path", action="append", default=[],
@@ -427,7 +449,7 @@ def arguments(argv=None):
     command.add_argument("--graph", choices=("configured", "obsidian", "filesystem", "none"),
                          default="none", help="optional graph expansion for ranked text facets")
     command.add_argument("--corpus", choices=("memory", "vault", "all"),
-                         help="scope for ranked text facets")
+                         help="scope for --search and --text")
     command.add_argument("--rank", choices=("both", "embedding", "lexical"), default="both")
     command.add_argument("--no-refresh", action="store_true")
     command.add_argument("--brief", action="store_true",
@@ -451,7 +473,8 @@ def main(argv=None):
                             offset=args.offset, thread=args.thread, since=args.since)
             emit_json_utf8(result)
             return int(result["status"] == "unavailable")
-        result = nominate(args.vault, texts=args.text, names=args.name, paths=args.path, k=args.k,
+        result = nominate(args.vault, texts=args.text, searches=args.search, names=args.name,
+                          paths=args.path, k=args.k,
                           graph=args.graph, corpus=args.corpus, rank=args.rank,
                           refresh_index=not args.no_refresh, max_bytes=args.max_bytes,
                           brief=args.brief)

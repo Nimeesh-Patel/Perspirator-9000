@@ -55,7 +55,9 @@ Read known paths directly in Obsidian. For discovery try
 python context_query.py nominate --vault "/path/to/vault" --brief --max-bytes 4096 --name "Example"
 ```
 
-Repeat `--text` for distinct questions in one ranking batch. The brief view
+Combine `--search "distinctive phrase"` (Obsidian) with `--text "broader question"`
+(ranked index). Each can repeat and has its own `--k` per query. Native search
+alone skips the model. `has_more` signals a partial native result. The brief view
 groups paths by question and keeps name ambiguity, scope and errors. Open
 the originals before using them. Omit `--brief` for full manifests with
 hashes, previews or graph context. `--path` checks an exact Markdown path.
