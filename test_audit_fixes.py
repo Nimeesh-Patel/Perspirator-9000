@@ -49,6 +49,48 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(second["status"], "unavailable")
         self.assertEqual(len(calls), 1)
 
+    def test_disconnected_cli_leaves_running_desktop_alone(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("obsidian_cli.sys.platform", "win32"),
+            patch("obsidian_cli._windows_clis", return_value=[Path("Obsidian.com")]),
+            patch("obsidian_cli.subprocess.run", return_value=Completed(b'"Obsidian.exe","1"')),
+            patch("obsidian_cli.os.startfile", create=True) as launch,
+        ):
+            vault = Path(tmp) / "Example vault"
+            (vault / ".obsidian").mkdir(parents=True)
+            self.assertTrue(obsidian_cli._ensure_desktop("Obsidian.com", vault))
+            launch.assert_not_called()
+
+    @patch("obsidian_cli.time.sleep")
+    @patch("obsidian_cli._ensure_desktop", return_value=True)
+    def test_cold_start_waits_for_vault_before_searching(self, start, sleep):
+        cli = obsidian_cli.ObsidianCLI(Path.cwd())
+        with patch.object(cli, "runner", side_effect=[
+            Completed("The CLI is unable to find Obsidian."),
+            Completed('Error: Command "vault" not found.'),
+            Completed("Vault not found."), Completed(str(cli.vault)),
+            Completed('["a.md"]'), Completed("[]"),
+        ]) as run:
+            self.assertEqual(cli.search("first", 5), (["a.md"], False))
+            self.assertEqual(cli.search("second", 5), ([], False))
+            self.assertEqual([c.args[0][2] for c in run.call_args_list],
+                             ["vault"] * 4 + ["search"] * 2)
+        start.assert_called_once_with(cli.executable, cli.vault)
+
+    @patch("obsidian_cli.time.sleep")
+    @patch("obsidian_cli._ensure_desktop", return_value=True)
+    def test_startup_cannot_bypass_path_check_or_retry_forever(self, start, sleep):
+        for reply, status in [("Vault not found.", "unavailable"),
+                              (str(Path.cwd() / "other"), "wrong-vault")]:
+            cli = obsidian_cli.ObsidianCLI(Path.cwd())
+            with patch("obsidian_cli.time.monotonic", side_effect=[0, 1, 21]), \
+                 patch.object(cli, "runner", side_effect=[
+                     Completed("The CLI is unable to find Obsidian."), Completed(reply)]):
+                self.assertEqual(cli.probe()["status"], status)
+                self.assertEqual(cli.probe()["status"], status)
+        self.assertEqual(start.call_count, 2)
+
     def test_frontmatter_fields_handles_block_lists_quotes_and_comments(self):
         note = (
             '---\n'

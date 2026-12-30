@@ -64,6 +64,10 @@ the originals before using them. Omit `--brief` for full manifests with
 hashes, previews or graph context. `--path` checks an exact Markdown path.
 Both views check revisions and refuse oversized output without truncating.
 
+On Windows, if the installed CLI cannot reach Obsidian, Perspirator checks
+for an existing process and opens the app once if closed. It retries only
+the vault path check during startup. A mismatched vault blocks the operation.
+
 Two on-demand reads share that entry point. Neither needs the embedding model.
 
 ```bash

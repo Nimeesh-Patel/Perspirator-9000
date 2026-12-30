@@ -12,7 +12,19 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from urllib.parse import quote
+
+
+_DISCONNECTED = "the cli is unable to find obsidian"
+
+
+def _windows_clis():
+    for root in (Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+                 Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+                 / "Programs"):
+        yield root / "Obsidian" / "Obsidian.com"
 
 
 def default_executable():
@@ -21,13 +33,26 @@ def default_executable():
     if on_path:
         return on_path
     if sys.platform == "win32":
-        for directory in (Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
-                          Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-                          / "Programs"):
-            candidate = directory / "Obsidian" / "Obsidian.com"
+        for candidate in _windows_clis():
             if candidate.is_file():
                 return str(candidate)
     return "obsidian"
+
+
+def _ensure_desktop(executable, vault):
+    """Wait for an existing desktop or start the installed app once."""
+    if (sys.platform != "win32" or Path(executable) not in _windows_clis()
+            or not (vault / ".obsidian").is_dir()):
+        return False
+    processes = subprocess.run(
+        [Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/tasklist.exe",
+         "/FI", "IMAGENAME eq Obsidian.exe", "/NH", "/FO", "CSV"],
+        capture_output=True, timeout=5, check=True)
+    if b'"obsidian.exe"' not in processes.stdout.lower():
+        os.startfile(str(Path(executable).with_suffix(".exe")),
+                     arguments="obsidian://open?vault=" + quote(vault.name, safe=""),
+                     show_cmd=0)
+    return True
 
 
 def exact_path(value):
@@ -61,7 +86,7 @@ def cli_error(stdout):
     """Recognize diagnostics Obsidian can print even on exit zero."""
     message = stdout.strip()
     lower = message.lower()
-    if lower.startswith("the cli is unable to find obsidian"):
+    if lower.startswith(_DISCONNECTED):
         return "unavailable", message
     if lower == "vault not found.":
         return "unavailable", message
@@ -108,6 +133,31 @@ class ObsidianCLI:
                 "data": stdout.splitlines() if preserve_lines else parsed(stdout, as_json=as_json),
                 "error": None}
 
+    def _desktop_probe(self):
+        argv = [self.executable, f"vault={self.vault_name}", "vault", "info=path"]
+        result = self._run(argv)
+        if not (result["error"] or "").lower().startswith(_DISCONNECTED):
+            return result
+        try:
+            if not _ensure_desktop(self.executable, self.vault):
+                return result
+        except (OSError, subprocess.SubprocessError) as exc:
+            result["error"] = f"Obsidian startup check failed: {exc}"
+            return result
+
+        # The pipe opens before Obsidian registers the vault command.
+        # Retry only this read. Never replay an operation that may have written.
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            result = self._run(argv)
+            if result["ok"] and result["data"]:
+                return result  # probe() must still verify the path
+        detail = result["error"] or "no vault path"
+        result.update(ok=False, status="unavailable",
+                      error=f"Desktop still unavailable after retry: {detail}")
+        return result
+
     def probe(self):
         """Ask the running application which vault it has open.
 
@@ -119,8 +169,7 @@ class ObsidianCLI:
         """
         if self._probe is not None:
             return self._probe
-        result = self._run([self.executable, f"vault={self.vault_name}",
-                            "vault", "info=path"])
+        result = self._desktop_probe()
         if not result["ok"]:
             self._probe = result
             return result
