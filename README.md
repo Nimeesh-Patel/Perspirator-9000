@@ -62,7 +62,17 @@ alone skips the model. `has_more` signals a partial native result. The brief vie
 groups paths by question and keeps name ambiguity, scope and errors. Open
 the originals before using them. Omit `--brief` for full manifests with
 hashes, previews or graph context. `--path` checks an exact Markdown path.
-Both views check revisions and refuse oversized output without truncating.
+For excerpts use `--passages` instead of `--brief`. It groups matched
+blocks by question and shows openings for native and named matches.
+Problem Notes show only the problem side. Excerpts marked `…` are cut.
+All views check revisions and refuse oversized manifests.
+
+For a temporary draft, pipe UTF-8 text to
+`python role_harness.py review --vault "/path/to/vault" --source "Example.md"`.
+Repeat `--source` for exact vault notes. The host receives the passage,
+current review instructions and originals within `--max-bytes` (default
+16384). The command writes no files and makes no judgement. Separate
+workers still use `packet` and `check`.
 
 On Windows, if the installed CLI cannot reach Obsidian, Perspirator checks
 for an existing process and opens the app once if closed. It retries only

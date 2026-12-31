@@ -89,7 +89,7 @@ def verify_ranking(facet, observations, records, revisions):
 
 
 def nominate(vault, *, texts=(), searches=(), names=(), paths=(), k=10, graph="none", corpus=None,
-             rank="both", refresh_index=True, max_bytes, brief=False):
+             rank="both", refresh_index=True, max_bytes, brief=False, passages=False):
     """Return bounded nominations, preserving independent supplied facets.
 
     Only text facets load the neighbour index and embedding model.
@@ -98,8 +98,10 @@ def nominate(vault, *, texts=(), searches=(), names=(), paths=(), k=10, graph="n
         raise ValueError("max-bytes must be positive")
     if k <= 0:
         raise ValueError("k must be positive")
-    if brief and graph != "none":
-        raise ValueError("omit --brief to include graph context")
+    if brief and passages:
+        raise ValueError("choose one of --brief and --passages")
+    if (brief or passages) and graph != "none":
+        raise ValueError("omit --brief and --passages to include graph context")
     if rank not in ("both", "embedding", "lexical"):
         raise ValueError("unknown ranker selection")
     if graph not in ("configured", "obsidian", "filesystem", "none"):
@@ -266,26 +268,40 @@ def nominate(vault, *, texts=(), searches=(), names=(), paths=(), k=10, graph="n
                    "selected_source_checks": current},
         records=list(candidates.values()), errors=errors,
         version=VERSION, channels=channels, index_refresh=refresh, byte_limit=max_bytes)
-    if brief:
-        result = reading_list(result)
+    if brief or passages:
+        result = reading_list(result, passages=passages)
     encoded = canonical(result) + b"\n"
     if len(encoded) > max_bytes:
         raise ValueError(f"complete nomination manifest exceeds max-bytes ({len(encoded)} > {max_bytes}); no content was truncated")
     return result
 
 
-def reading_list(result):
+def reading_list(result, *, passages=False):
     """Project verified channels only. Raw nomination reasons can include stale hits."""
     scope, fresh = result["scope"], result["freshness"]
     facets = []
+    show = set()
     for query in result["channels"]["ranked"]:
-        entry = {"question": query["text"], "paths": [h["note"] for h in query.get("results", [])]}
+        hits = query.get("results", [])
+        entry = {"question": query["text"], "paths": [h["note"] for h in hits]}
+        if passages:
+            entry["matches"] = {h["note"]: h["snippet"] for h in hits
+                                if h.get("snippet") and h.get("unit") == "block"}
+            show.update(set(entry["paths"]) - entry["matches"].keys())
         if "status" in query:
             entry["status"] = query["status"]
         if "candidate_ranking" in query:
             entry["named_order"] = query["candidate_ranking"]
         facets.append(entry)
     paths = {k: result["channels"][k] for k in ("named", "obsidian") if k in result["channels"]}
+    if passages:
+        show.update(c["note"] for q in paths["named"] for c in q["candidates"])
+        show.update(p for q in paths.get("obsidian", []) for p in q["paths"])
+        openings = paths["openings"] = {}
+        for source in result["records"]:
+            if source["note"] in show and source["observation_status"] == "current":
+                preview = source["preview"]
+                openings[source["note"]] = preview["text"] + ("…" if preview["truncated"] else "")
     return provider_result(result["provider"], "reading-list", result["status"],
                            scope={"vault": scope["vault"], **scope["ambient"]},
                            freshness={"observed_at": fresh["observed_at"],
@@ -452,8 +468,10 @@ def arguments(argv=None):
                          help="scope for --search and --text")
     command.add_argument("--rank", choices=("both", "embedding", "lexical"), default="both")
     command.add_argument("--no-refresh", action="store_true")
-    command.add_argument("--brief", action="store_true",
-                         help="paths grouped by question, plus all name matches and errors")
+    view = command.add_mutually_exclusive_group()
+    view.add_argument("--brief", action="store_true", help="paths grouped by question")
+    view.add_argument("--passages", action="store_true",
+                      help="compact matched blocks and note openings, problem side first")
     command.add_argument("--max-bytes", type=int, required=True)
     command.add_argument("--out", help="new manifest file; existing files are never replaced")
     return parser.parse_args(argv)
@@ -477,7 +495,7 @@ def main(argv=None):
                           paths=args.path, k=args.k,
                           graph=args.graph, corpus=args.corpus, rank=args.rank,
                           refresh_index=not args.no_refresh, max_bytes=args.max_bytes,
-                          brief=args.brief)
+                          brief=args.brief, passages=args.passages)
         if args.out:
             output = Path(os.path.abspath(Path(args.out).expanduser()))
             for candidate in (output, *output.parents):

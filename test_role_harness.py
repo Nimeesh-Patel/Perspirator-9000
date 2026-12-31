@@ -127,6 +127,28 @@ class RoleHarnessTests(unittest.TestCase):
             self.write(self.vault / name, "---\nstatus: active\n---\nRevised.")
             self.assertIn("Revised.", json.loads(read("--part", "research"))[name]["text"])
 
+    def test_chat_review_is_bounded_read_only_and_uses_live_criteria(self):
+        for name in (rh.EPISTEMIC, rh.CORRECTION):
+            self.write(self.vault / name, "---\nstatus: active\n---\nCriterion")
+        draft = "Premise → consequence.\r\n".encode()
+        self.write(self.vault / "Source.md", "Original.")
+        before = set(self.base.rglob("*"))
+        def review(raw=draft, source="Source.md", limit=16384):
+            return rh.review(self.vault, io.BytesIO(raw), [source], limit)
+        result = review()
+        self.assertEqual(result["draft"].encode(), draft)
+        self.assertEqual(result["draft_sha256"], rh.digest(draft))
+        self.assertEqual(result["inputs"][-1]["text"], "Original.")
+        self.assertEqual(before, set(self.base.rglob("*")))
+        with self.assertRaisesRegex(ValueError, "max-bytes"):
+            review(limit=len(rh.canonical(result)))
+        for kwargs in ({"raw": b" "}, {"source": "../draft.md"}, {"raw": b"\xff"}):
+            with self.assertRaises(ValueError):
+                review(**kwargs)
+        self.write(self.vault / rh.CORRECTION, "---\nstatus: retired\n---\nOld.")
+        with self.assertRaisesRegex(ValueError, "active"):
+            review()
+
     def test_discovery_has_current_identity_and_rejects_duplicate_or_malformed_roles(self):
         roles = rh.list_roles(self.vault)
         self.assertEqual([item["id"] for item in roles], ["critic"])
@@ -289,6 +311,23 @@ class RoleHarnessTests(unittest.TestCase):
         response = self.response(packet)
         response["coverage"]["status"] = "semantic-pass"
         with self.assertRaisesRegex(ValueError, "coverage requires"):
+            rh.validate_response(response, packet, indexed)
+
+    def test_coverage_must_account_for_the_supplied_material(self):
+        packet = self.build()
+        indexed = rh.validate_packet(packet)
+        response = self.response(packet)
+        for status, inspected, limits in [
+                ("complete", [], []), ("complete", ["reviewed_target"] * len(indexed), []),
+                ("partial", ["sources/0"], ["No draft"]), ("partial", ["reviewed_target"], []),
+                ("unavailable", [], [" "])]:
+            response["coverage"] = dict(status=status, inspected=inspected, limits=limits)
+            with self.subTest(status=status, inspected=inspected), self.assertRaises(ValueError):
+                rh.validate_response(response, packet, indexed)
+        for status, inspected, limits in [
+                ("complete", list(indexed), ["The source itself is partial."]),
+                ("unavailable", [], ["Cannot access packet contents"])]:
+            response["coverage"] = dict(status=status, inspected=inspected, limits=limits)
             rh.validate_response(response, packet, indexed)
 
     def test_source_mutation_during_output_withdraws_own_generated_files(self):

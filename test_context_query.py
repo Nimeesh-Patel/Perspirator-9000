@@ -411,6 +411,27 @@ class ContextQueryTests(unittest.TestCase):
             facet, = cq.reading_list(manifest)["records"]
             self.assertEqual(facet["paths"], [])
             self.assertEqual(facet["named_order"], [{"note": "One.md", "status": status}])
+            passages = cq.reading_list(manifest, passages=True)
+            self.assertEqual(passages["openings"], {})
+            self.assertNotIn(b"superseded premise", cq.canonical(passages))
+
+    @patch.object(nb, "match_batch")
+    def test_passages_follow_the_premise_and_keep_problem_answers_hidden(self, batch):
+        essay = self.write("Essay.md", "An opening.\n\nA later argument.")
+        revisions = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                     for p in [essay, self.vault / "One.md"]}
+        hits = [{"note": "Essay.md", "unit": "block", "snippet": "A later argument."},
+                {"note": "One.md", "unit": "conjecture", "snippet": "An answer."}]
+        batch.return_value = dict(header=dict(freshness={}, source_sha256=revisions),
+                                  queries=[dict(results=[h], graph={"status": "disabled"})
+                                           for h in hits], refresh=None)
+        result = self.nominate(texts=["a premise", "its consequence"], passages=True,
+                               paths=["Essay.md"])
+        self.assertEqual(result["records"][0]["matches"], {"Essay.md": "A later argument."})
+        self.assertEqual(result["records"][1]["matches"], {})
+        self.assertTrue(result["openings"]["Essay.md"].startswith("An opening."))
+        self.assertEqual(result["openings"]["One.md"].strip(), "Why one?")
+        self.assertNotIn(b"An answer.", cq.canonical(result))
 
     def test_byte_limit_refuses_complete_output_and_cli_is_create_only(self):
         with self.assertRaisesRegex(ValueError, "no content was truncated"):

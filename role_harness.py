@@ -20,8 +20,9 @@ from note_chunks import frontmatter_fields, section, unfenced_lines
 ROLE_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 RUNTIME = "memory/perspirator/Perspirator.md"
 BOOTSTRAP = "memory/perspirator/Bootstrap.md"
-STARTUP = (BOOTSTRAP, RUNTIME, "memory/policies/Epistemic Policy.md",
-           "memory/policies/Recall.md", "memory/perspirator/Error Correction role.md",
+EPISTEMIC = "memory/policies/Epistemic Policy.md"
+CORRECTION = "memory/perspirator/Error Correction role.md"
+STARTUP = (BOOTSTRAP, RUNTIME, EPISTEMIC, "memory/policies/Recall.md", CORRECTION,
            "memory/perspirator/Optimism role.md")
 STARTUP_PARTS = {"research": tuple(name for name in STARTUP if name != RUNTIME),
                  "runtime": (RUNTIME,)}
@@ -109,6 +110,33 @@ def list_roles(vault):
                 raise ValueError(f"duplicate active role id: {role['id']}")
             roles[role["id"]] = role
     return sorted(roles.values(), key=lambda value: value["id"])
+
+
+def review(vault, stream, sources, max_bytes):
+    """Put a chat passage beside live criteria and selected originals, without a file."""
+    if max_bytes <= 0:
+        raise ValueError("max-bytes must be positive")
+    raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError("draft exceeds max-bytes")
+    text = raw.decode("utf-8")
+    required_text(text, "draft")
+    vault = Path(vault).expanduser().resolve(strict=True)
+    inputs, remaining = [], max_bytes - len(raw)
+    for name in dict.fromkeys([EPISTEMIC, CORRECTION, *map(relative_name, sources)]):
+        if not name.endswith(".md"):
+            raise ValueError("review sources must be vault Markdown files")
+        item = snapshot(name, exact_path(name, vault, inside=vault), remaining)
+        if name in (EPISTEMIC, CORRECTION):
+            active(item["text"], name)
+        remaining -= item["bytes"]
+        inputs.append(item)
+    result = {"draft": text, "draft_sha256": digest(raw), "inputs": inputs}
+    if len(canonical(result)) + 1 > max_bytes:
+        raise ValueError("review exceeds max-bytes; narrow the passage or sources")
+    if any(item["status"] != "current" for item in freshness(inputs)):
+        raise ValueError("input changed during review preparation")
+    return result
 
 
 def validate_request(request):
@@ -299,8 +327,19 @@ def validate_response(response, packet, indexed):
     for key in ("inspected", "limits"):
         if not isinstance(coverage.get(key), list):
             raise ValueError(f"coverage.{key} must be a list")
-    if any(not isinstance(value, str) or value not in indexed for value in coverage["inspected"]):
+    inspected = coverage["inspected"]
+    if any(not isinstance(value, str) or value not in indexed for value in inspected):
         raise ValueError("coverage inspected identity is not in packet")
+    if coverage["status"] == "complete":
+        if set(inspected) != set(indexed):
+            raise ValueError("complete coverage requires every packet artifact")
+    else:
+        if not coverage["limits"]:
+            raise ValueError("incomplete coverage requires a reason")
+        if coverage["status"] == "partial" and "reviewed_target" not in inspected:
+            raise ValueError("partial coverage requires the reviewed target")
+    for reason in coverage["limits"]:
+        required_text(reason, "coverage limit")
     for key in ("findings", "unresolved"):
         if not isinstance(response.get(key), list):
             raise ValueError(f"response {key} must be an explicit list")
@@ -340,6 +379,10 @@ def arguments(argv=None):
                       help="vault-relative path, optionally with the revision still in context")
     listing = sub.add_parser("list", help="list active Markdown-marked roles")
     add_vault_argument(listing)
+    draft = sub.add_parser("review", help="prepare a self-check from UTF-8 stdin, no files written")
+    add_vault_argument(draft)
+    draft.add_argument("--source", action="append", default=[], help="exact vault Markdown path (repeatable)")
+    draft.add_argument("--max-bytes", type=int, default=16384)
     packet = sub.add_parser("packet", help="create a complete bounded packet.json")
     add_vault_argument(packet)
     packet.add_argument("--role", required=True)
@@ -363,6 +406,10 @@ def main(argv=None):
                              only=args.only or args.part is not None)
         elif args.command == "list":
             result = {"roles": list_roles(args.vault)}
+        elif args.command == "review":
+            result = review(args.vault, sys.stdin.buffer, args.source, args.max_bytes)
+            emit_json_utf8(result, compact=True)
+            return 0
         elif args.command == "packet":
             packet = build_packet(args.vault, args.role, args.request, args.out, args.max_bytes)
             result = {"packet_id": packet["packet_id"], "output": str(Path(args.out).resolve())}
