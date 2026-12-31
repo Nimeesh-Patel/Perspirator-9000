@@ -119,7 +119,7 @@ class RoleHarnessTests(unittest.TestCase):
         self.assertEqual(set(json.loads(runtime)), {rh.RUNTIME})
         self.assertNotIn(rh.RUNTIME, json.loads(research))
         self.assertEqual(json.loads(research) | json.loads(runtime), json.loads(full))
-        for name in ("memory/policies/Epistemic Policy.md", "memory/policies/Recall.md",
+        for name in ("memory/policies/Explanatory Argument Policy.md", "memory/policies/Recall.md",
                      "memory/perspirator/Error Correction role.md", "memory/perspirator/Optimism role.md"):
             self.write(self.vault / name, "---\nstatus: retired\n---\nOld.")
             with self.assertRaisesRegex(ValueError, "active"):
@@ -128,7 +128,7 @@ class RoleHarnessTests(unittest.TestCase):
             self.assertIn("Revised.", json.loads(read("--part", "research"))[name]["text"])
 
     def test_chat_review_is_bounded_read_only_and_uses_live_criteria(self):
-        for name in (rh.EPISTEMIC, rh.CORRECTION):
+        for name in (rh.ARGUMENT_POLICY, rh.CORRECTION):
             self.write(self.vault / name, "---\nstatus: active\n---\nCriterion")
         draft = "Premise → consequence.\r\n".encode()
         self.write(self.vault / "Source.md", "Original.")

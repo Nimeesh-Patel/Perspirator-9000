@@ -12,7 +12,7 @@ This repository supplies the tools and host adapters.
 | Run loading and scope selection | `<vault>/memory/perspirator/Bootstrap.md` |
 | On-demand mechanism routes | `<vault>/memory/perspirator/Tool Routes.md` |
 | Theory of LLMs and division of work | `<vault>/memory/perspirator/Perspirator.md` |
-| Research arguments and retrieval decisions | `<vault>/memory/policies/Epistemic Policy.md` and `Recall.md` |
+| Research arguments and retrieval decisions | `<vault>/memory/policies/Explanatory Argument Policy.md` and `Recall.md` |
 | Pre-delivery draft criticism | `<vault>/memory/perspirator/Error Correction role.md` |
 | Selective role execution and parallel delegation | `<vault>/memory/perspirator/Role Delegation.md` |
 | Institutional correction from supplied knowledge | `<vault>/memory/perspirator/Optimism role.md` |

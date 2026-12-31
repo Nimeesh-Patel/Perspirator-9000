@@ -20,9 +20,9 @@ from note_chunks import frontmatter_fields, section, unfenced_lines
 ROLE_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 RUNTIME = "memory/perspirator/Perspirator.md"
 BOOTSTRAP = "memory/perspirator/Bootstrap.md"
-EPISTEMIC = "memory/policies/Epistemic Policy.md"
+ARGUMENT_POLICY = "memory/policies/Explanatory Argument Policy.md"
 CORRECTION = "memory/perspirator/Error Correction role.md"
-STARTUP = (BOOTSTRAP, RUNTIME, EPISTEMIC, "memory/policies/Recall.md", CORRECTION,
+STARTUP = (BOOTSTRAP, RUNTIME, ARGUMENT_POLICY, "memory/policies/Recall.md", CORRECTION,
            "memory/perspirator/Optimism role.md")
 STARTUP_PARTS = {"research": tuple(name for name in STARTUP if name != RUNTIME),
                  "runtime": (RUNTIME,)}
@@ -123,11 +123,12 @@ def review(vault, stream, sources, max_bytes):
     required_text(text, "draft")
     vault = Path(vault).expanduser().resolve(strict=True)
     inputs, remaining = [], max_bytes - len(raw)
-    for name in dict.fromkeys([EPISTEMIC, CORRECTION, *map(relative_name, sources)]):
+    criteria = (ARGUMENT_POLICY, CORRECTION)
+    for name in dict.fromkeys([*criteria, *map(relative_name, sources)]):
         if not name.endswith(".md"):
             raise ValueError("review sources must be vault Markdown files")
         item = snapshot(name, exact_path(name, vault, inside=vault), remaining)
-        if name in (EPISTEMIC, CORRECTION):
+        if name in criteria:
             active(item["text"], name)
         remaining -= item["bytes"]
         inputs.append(item)
